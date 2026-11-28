@@ -48,7 +48,7 @@
 | 5 | Notion 👥営業メンバー名簿DB `e6f639d2-…` | 「所属」の選択肢（新しい会社名のとき）＋本人の行（役割・在籍状況=稼働中・実績DB集計対象・アポ集計行・クロ集計行・追加日・備考） |
 | 6 | Notion 💰予算と達成率 `b1809b1a-…` | 「メンバー」「代理店」の選択肢＋当月分の行（予算0でも作る。実績DBの日次行がここにひも付く） |
 | 7 | Notion 📉営業部 実績DB `f11afda4-…` | 「メンバー」の選択肢。日次行は本人のLINE報告で自動作成 |
-| 8 | Notion 📊個人別KPI逆算データ `24592ef5-…` | 「代理店」の選択肢（新しい会社名のとき）＋本人の行（メンバー・役割・代理店・メンバーマスタ(名簿DB)=5の行・今月予算万円・データ基準日） |
+| 8 | Notion 📊個人別KPI逆算データ `24592ef5-…` | 「代理店」の選択肢（新しい会社名のとき）＋本人の行（メンバー・役割・代理店・メンバーマスタ(名簿DB)=5の行・今月予算万円・**今月アポ目標概算（必須。空・0だとカードが作られない。まだ月の目標が無ければ本人の週の宣言を仮に入れ、月初の `monthly_plan.py` で決め直す）**・データ基準日）。**この行が無いと毎朝のカードが静かに配信されない（2026-11-28 齊藤・福本豊樹・藤井で発覚）** |
 | 9 | Notion 📝週次PDCA記録DB `17f23c69-…` | 「氏名」の選択肢 |
 | 10 | 月次配分 `scripts/monthly_plan.py` | 初回の月次計画から含める（予算なしなら対象外のまま） |
 
@@ -58,8 +58,9 @@ select列の追加は、必ず直前にスキーマを取得し、**既存option
 
 1. `python3 scripts/add_closer.py <苗字> [--full-name "<姓 名>"] [--role closer|appointer|admin] [--agency "<会社名>"]` を実行する（`--goalmap`は付けない）。上の表の1・2が終わる。複数人なら人数分実行する。
 2. 上の表の4〜9を、Notion MCP（`notion-fetch` → `notion-update-data-source` → `notion-create-pages`）で反映する。select列の追加を先にまとめて実行し、そのあとで行を作る（名簿DBの行を先に作り、そのURLをKPIの行のメンバーマスタに入れる）。
-3. `line-webhook/api/webhook.py`・`従業員.md`をgit commit・pushする。
-4. `line-webhook/`配下が含まれるので、Vercelプロジェクト`e-l-p`（team: `iyiyiyi`）の本番デプロイを`mcp__Vercel__create_deployment`で実行する（`requestBody`に`name`・`project`・`target: "production"`・`gitSource`（type/org/repo/ref/sha）・`projectSettings.rootDirectory: "line-webhook"`。`slug: "iyiyiyi"`）。`get_deployment`でREADYを確認する。
+3. KPI行を作ったら `python3 scripts/kpi_actuals_sync.py` で実績を反映し、`python3 scripts/daily_mission.py --dry-run --force --only <登録名> --skip-verify` でカードが作れることを確認する（行が無い稼働メンバーは、毎朝の配信で今川さんへの報告に「スキップ」として出る）。
+4. `line-webhook/api/webhook.py`・`従業員.md`をgit commit・pushする。
+5. `line-webhook/`配下が含まれるので、Vercelプロジェクト`e-l-p`（team: `iyiyiyi`）の本番デプロイを`mcp__Vercel__create_deployment`で実行する（`requestBody`に`name`・`project`・`target: "production"`・`gitSource`（type/org/repo/ref/sha）・`projectSettings.rootDirectory: "line-webhook"`。`slug: "iyiyiyi"`）。`get_deployment`でREADYを確認する。
 5. 完了報告を1メッセージで行う。反映先を上の表の番号で一覧にし、「できていないこと」と「本人にやってもらうこと」（Botへの最初のメッセージなど）を最後に書く。
 
 ## 手順（削除・退社時）
