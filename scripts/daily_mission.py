@@ -67,6 +67,7 @@ plt.rcParams["font.family"] = "IPAGothic"
 
 BUCKET = "weekly-pdca"
 FOLDER = "daily-mission"
+NO_HOMEWORK_ADMIN = {"今川", "伊藤"}   # 管理者・クローザーのみで営業カードの対象外の人（KPI行がなくても警告しない）
 NO_CARD = {"藤江", "野間"}   # 野間＝NoMax代表。最初の2週間だけ稼働のため配信なし（2026-11-10）
 PDCA_DB = "17f23c69-8a24-429a-8957-6b5490a87680"   # 📝 週次PDCA記録DB（data_source_id）
 HW_BUTTON = "宣言を登録する"                        # line-webhook/api/webhook.py の HW_TRIGGER と同じ文言
@@ -883,6 +884,12 @@ def main() -> int:
     ask_hw_day = today.weekday() >= 2   # 水曜のMT以降に、未登録の人へボタンを出す
     team["n_closers"] = len([p for p in active if prop_text(p, "役割") == "クローザー"])
     sent, failed, skipped = [], [], []
+    # 稼働している人でKPI逆算データに行がない人は、カードが作れず静かに外れてしまう（2026-11-28 齊藤で発覚）。今川さんの報告に出す
+    kpi_names = {prop_text(p, "メンバー") for p in pages}
+    roles = {u["closer_name"]: u.get("role") for u in sb_get("closer_line_users?select=closer_name,role") if u.get("closer_name")}
+    for nm in sorted(users):
+        if roles.get(nm) in ("closer", "appointer") and nm not in kpi_names and nm not in NO_CARD and nm not in NO_HOMEWORK_ADMIN and not args.only:
+            skipped.append((nm, "📊個人別KPI逆算データに行がないためカードを作れません（登録の手順の漏れ）"))
     done = set() if args.dry_run else sent_today(today)
     for p in active:
         name = prop_text(p, "メンバー")
