@@ -140,7 +140,9 @@ def build_rows(m: dict, act: dict, plan: dict, month: str, today: dt.date, sch: 
     def split(goal: float, done: float) -> tuple[float, int, int]:
         rem = max(0.0, goal - done)
         per = rem / d_left
-        return rem, int(math.ceil(per * d_week - 1e-9)) if rem > 0 else 0, int(math.ceil(per - 1e-9)) if rem > 0 else 0
+        dy = int(math.ceil(per - 1e-9)) if rem > 0 else 0
+        wk = int(math.ceil(per * d_week - 1e-9)) if rem > 0 else 0
+        return rem, max(wk, dy), dy   # 今週は今日より少なくならない
 
     rows: list[dict] = []
 
@@ -438,6 +440,9 @@ def main() -> int:
         "closer_line_users?select=closer_name,line_user_id,role&role=in.(closer,appointer)") if u.get("closer_name")}
     os.makedirs(args.out, exist_ok=True)
     members = {m["name"]: m for m in plan["members"]}
+    for m in plan["members"]:   # 実績がなく目標が0の人（新メンバー・名取）は、契約1件分のアポ数（19件）を月目標にする
+        if not m["is_closer"] and not m["targets"].get("アポ数"):
+            m["targets"]["アポ数"] = 19
     skip = {x.strip() for x in args.skip.split(",") if x.strip()}
     guide_for = {x.strip() for x in args.guide_for.split(",") if x.strip()}
     names = [args.only] if args.only else (["今川"] if args.test else sorted(n for n in members if n not in NO_CARD and n not in skip))
