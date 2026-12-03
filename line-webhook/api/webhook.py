@@ -1424,10 +1424,11 @@ CLOSER_MT_TEXT = "クローザーMT"         # クローザーのメニュー。
 SELF_REVIEW_TEXT = "自分の振り返り"     # アポインターのメニュー。同上
 REVIEW_RAW_PREFIX = "振り返り原文 "      # 「原文を見る」ボタン（振り返り原文 2026-11-18）
 HW_TRIGGER = "宣言を登録する"
+AP_VIEW_TEXT = "今週のアクションプランを見る"   # 月次カード（scripts/monthly_card.py）のボタン。未登録ならその場で宣言の登録に進む
 HW_TRIGGER_OLD = "宿題を登録する"   # 旧ボタン（送信済みのメッセージに残っている）も受け付ける
 MENU_TEXTS = {GOAL_BUTTON_TEXT, KPI_BUTTON_TEXT, ANALYSIS_BUTTON_TEXT, STATUS_DEFINITION_TEXT, DECLARE_TEXT,
               KPI_MONTH_TEXT, TARGET_TRIGGER, TROUBLE_TRIGGER, TROUBLE_REVIEW_TEXT, TALK_TEXT, SHARE_TEXT,
-              POST_CONTRACT_TEXT, CLOSER_MT_TEXT, SELF_REVIEW_TEXT, HW_TRIGGER}
+              POST_CONTRACT_TEXT, CLOSER_MT_TEXT, SELF_REVIEW_TEXT, HW_TRIGGER, AP_VIEW_TEXT}
 FLOW_EXPIRE_MINUTES = 60
 # 宣言の登録は、途中で手が止まっても続きから再開できるよう長めにする（2026-11-05 今川さん指示）
 FLOW_EXPIRE_MINUTES_BY_KIND = {"homework": 12 * 60, "postcheck": 3 * 60}
@@ -3084,6 +3085,36 @@ def handle_homework_check(event: dict, closer: dict) -> bool:
     return True
 
 
+def handle_ap_view(event: dict, closer: dict) -> None:
+    """月次カードの「今週のアクションプランを見る」。登録済みなら内容を見せ、未登録ならその場で宣言の登録を始める。"""
+    name, reply = closer.get("closer_name") or "", event["replyToken"]
+    today = datetime.now(JST).date()
+    found = []
+    try:
+        found = notion_call("POST", f"data_sources/{PDCA_DATABASE_ID}/query", {"filter": {"and": [
+            {"property": "氏名", "select": {"equals": name}},
+            {"property": "週初日", "date": {"equals": hw_check_week_key(today)}}]}, "page_size": 1}, NOTION_VERSION_V2)["results"]
+    except Exception as e:  # noqa: BLE001
+        print(f"ap view lookup failed: {e}")
+    plan = plain(found[0], "アクションプラン").strip() if found else ""
+    if not plan:   # 未登録 → 宣言の登録をその場で始める（①宣言→②いつ→③誰と→④数字）
+        event["message"]["text"] = HW_TRIGGER
+        if handle_homework(event, closer):
+            return
+        line_reply(reply, [{"type": "text", "text": "今週のアクションプランはまだ登録されていません。下のボタンから登録しましょう。",
+                            "quickReply": quick_reply([HW_TRIGGER])}])
+        return
+    props = found[0].get("properties") or {}
+    nums = [f"{label}{int(v)}" for label, k in (("訪問", "訪問数目標"), ("アポ", "アポ数目標"), ("商談", "商談数目標_自アポ"),
+                                               ("契約", "契約数目標_自アポ")) if (v := (props.get(k) or {}).get("number")) is not None]
+    log = plain(found[0], "実行チェック").strip()
+    text = "📝 今週のアクションプラン（自分で決めた宣言）\n\n" + plan + (f"\n\n数字の目標：{'・'.join(nums)}" if nums else "")
+    if log:
+        text += "\n\n実行の記録：\n" + log
+    text += "\n\n今日はこれを、1つ実行しよう。"
+    line_reply(reply, [{"type": "text", "text": text[:4800]}])
+
+
 # ---- 自分の振り返り（アポインター）／クローザーMT（クローザー）（2026-11-19 今川さん指示） ----
 # 📚学び・共有ログDBの、本人の日報（【LINE原文】）を、日ごとにまとめて見返せるようにする。本人の分だけ。
 # ・新しい解析はしない。DBにある共有タイプ・一文要約・タグをそのまま使い、本人の原文は「原文を見る」でそのまま返す。
@@ -4734,6 +4765,8 @@ def handle_event(event: dict):
         handle_declaration(event, closer)
     elif message_type == "text" and event["message"]["text"].strip() == KPI_MONTH_TEXT:
         handle_kpi_month_request(event, closer)
+    elif message_type == "text" and event["message"]["text"].strip() == AP_VIEW_TEXT:
+        handle_ap_view(event, closer)
     elif message_type == "text" and handle_new_menu(event, closer):
         pass  # 新メニュー（困ったメモ・宣言の登録・うまくいったトーク・有力な共有・契約後の案件確認）。処理済み
     elif message_type == "text" and handle_target(event, closer):
