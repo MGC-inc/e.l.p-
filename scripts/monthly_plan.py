@@ -110,6 +110,8 @@ def main() -> None:
     ap.add_argument("--set", default="", help="個別の指定（例: 福本=85,宮腰=岡野-10,今川=+10%%）")
     ap.add_argument("--min", type=float, help="個人予算の最低額（万円）。省略時はアポ1件分＝契約1件あたりの金額（折半後）")
     ap.add_argument("--smooth", type=float, default=0.8, help="差の縮め方（1=そのまま、小さいほど平らに）")
+    ap.add_argument("--include", default="", help="人ではない枠として除外されている名前を配分に含める（例: 催事）")
+    ap.add_argument("--new", default="", help="前月の予算行がない新メンバー（カンマ区切り「名前:代理店」。最低額で配分する）")
     ap.add_argument("--as-closer", default="", help="今月からクローザーとして見る人（カンマ区切り。例: 福本）")
     ap.add_argument("--write-budget", action="store_true", help="💰予算と達成率に翌月の予算行を書く")
     ap.add_argument("--lock", help="確定済みの計画JSON。予算と目標はこれを使い、実績・見込み・改善ポイントだけ最新にする（MT前日の集計用）")
@@ -120,6 +122,7 @@ def main() -> None:
     args = ap.parse_args()
     load_env()
 
+    NOT_PEOPLE.difference_update({x.strip() for x in args.include.split(',') if x.strip()})
     target, prev = args.month, shift_month(args.month, -1)
     t_first, t_last = month_range(target)
     p_first, p_last = month_range(prev)
@@ -163,6 +166,11 @@ def main() -> None:
             budgets_prev[n] = float(v)
             sel = (b["properties"].get("代理店") or {}).get("select")
             agency[n] = sel["name"] if sel else ""
+    for item in filter(None, (x.strip() for x in args.new.split(","))):
+        nm, _, ag = item.partition(":")
+        if nm not in budgets_prev:
+            budgets_prev[nm] = 0.0
+            agency[nm] = ag
     members = sorted(n for n in budgets_prev if n not in exclude and n not in NOT_PEOPLE)
     win = [shift_month(target, -k) for k in (3, 2, 1)]
 
