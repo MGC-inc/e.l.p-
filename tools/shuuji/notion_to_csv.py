@@ -476,6 +476,8 @@ def build_budget_status(now: datetime.date, week_end: datetime.date, members: di
     rate = {prop_text(p, "メンバー"): prop_num(p, "契約率%_30日") for p in query_all(f"/databases/{KPI_DB}/query", None, NOTION_VERSION_V1)}
     start = max(now, week_end + datetime.timedelta(days=1))
     weeks_left = max(1, -(-((month_end - start).days + 1) // 7))
+    if os.environ.get("ELP_WEEKS_LEFT"):   # 今川さん指示 2026-12-08: 月末の更新週を除くなど、残り週数を手で決めるとき（例: ELP_WEEKS_LEFT=3）
+        weeks_left = max(1, int(os.environ["ELP_WEEKS_LEFT"]))
     out = []
     for n, m in members.items():
         b = budget_by_name.get(n) or 0
