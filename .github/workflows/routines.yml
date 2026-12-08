@@ -3,6 +3,8 @@ name: routines
 # モデル（Claude）を使わない定期処理を、GitHub Actionsでまとめて動かす（2026-12-08 今川さん指示：無駄なトークン使用の削減）。
 # 以前はClaudeのRoutineが毎回このスクリプトを起こして結果を報告していた。0件の日がほとんどなので、決定的コードだけで動かす。
 # GitHub Actionsの定刻起動は数分〜数時間遅れることがある。送信が深夜帯（0:30〜6:00 JST）に入る場合はスクリプトが「見送り」にする。
+# 【準備中】下の「…Gemini」「検知」4本（deal_batch / cooling_off / hold_transition / report_digest）は、GitHubのSecretsに GEMINI_API_KEY を入れるまで
+#   時刻起動を外し、手動実行（workflow_dispatch）だけにしてある。Claudeの旧Routineが動いているうちは二重通知になるため。切り替えるときに cron を戻す。
 # Geminiを使う処理は、リポジトリのSecretsに GEMINI_API_KEY が必要（無いと分析を飛ばす／止まる）。施工グループの要点（group_extract）は別のRoutineのまま。
 #
 #   cron(UTC)        JST          処理
@@ -35,10 +37,6 @@ on:
     - cron: "15 14 * * *"
     - cron: "47 23 * * *"
     - cron: "7 1 * * 4"
-    - cron: "0 12 * * *"
-    - cron: "0 0 * * *"
-    - cron: "0 1 * * *"
-    - cron: "0 13 * * *"
 
 jobs:
   run:
