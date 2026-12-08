@@ -43,6 +43,7 @@
 | 施工担当にbot登録してもらう説明文を見たい | [マニュアル/施工担当_bot登録のご案内.md](./マニュアル/施工担当_bot登録のご案内.md)（下書き。今川さんが確認して送る） |
 | 録音が商談報告のお客様と合っているかの確認を変えたい | [scripts/report_match_check.py](./scripts/report_match_check.py)（手順はスキル 商談録音分析の3.5）。仕様は [商談分析運用.md](./商談分析運用.md) の「録音と商談報告の照合」 |
 | 宣言の実行日のLINE（前日夕方のリマインド・実行日の夜の「できましたか？」）を変えたい | [scripts/homework_reminder.py](./scripts/homework_reminder.py)（宣言＝改善のためのアクションプラン。返事は line-webhook/api/webhook.py の handle_homework_check が📝週次PDCAの「実行チェック」に記録） |
+| モデルを使わない定期処理（KPI反映・宿題リマインド・契約後の催促・施工の見落とし等）の時刻や中身を変えたい | [.github/workflows/routines.yml](./.github/workflows/routines.yml)（冒頭に時刻とスクリプトの一覧）。Geminiを使う処理・Notion MCPが必要な検知はClaudeのRoutineに残す |
 | 毎朝の「今日の任された数字」カード（稼働日にLINEで各メンバーへ送る）を変えたい・確認したい | [scripts/daily_mission.py](./scripts/daily_mission.py)（冒頭の説明を参照）と [.github/workflows/daily-mission.yml](./.github/workflows/daily-mission.yml)。設計の考え方は [商談分析運用.md](./商談分析運用.md) の「毎朝の任された数字カード」 |
 | 顧客が誰で、どんな取引状況か知りたい | [顧客一覧.md](./顧客一覧.md) |
 | 未完了タスクを横断で確認したい | [タスク.md](./タスク.md) |
