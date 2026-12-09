@@ -236,7 +236,7 @@ def build_results(members: dict[str, dict], week_start: datetime.date, week_end:
     res: dict[str, dict] = {
         name: dict(visits=0.0, home=0.0, face=0.0, target=0.0, talk=0.0, appo=0.0,
                    meet_own=0.0, meet_other=0.0, win_own=0.0, win_other=0.0,
-                   cooloff=0.0, screen_fail=0.0, sales=0.0, perf_days=0.0)
+                   cooloff=0.0, screen_fail=0.0, sales=0.0, perf_days=0.0, created=0.0)
         for name in members
     }
 
@@ -277,6 +277,9 @@ def build_results(members: dict[str, dict], week_start: datetime.date, week_end:
                 r["cooloff"] += 1
             if result == RESULT_REJECTED:
                 r["screen_fail"] += 1
+
+        if appointer in res:   # 商談作成数＝本人のアポから生まれた商談（クローザーのアポも数える。2026-12-09 今川さん指示）
+            res[appointer]["created"] += 1
 
         if appointer in res and members[appointer]["role"] == "appointer":
             r = res[appointer]
@@ -683,7 +686,16 @@ def main(out_dir: str) -> None:
     write_csv(os.path.join(out_dir, "results.csv"),
               [{"name": name, **vals} for name, vals in results.items()],
               ["name", "visits", "home", "face", "target", "talk", "appo",
-               "meet_own", "meet_other", "win_own", "win_other", "cooloff", "screen_fail", "sales", "perf_days"])
+               "meet_own", "meet_other", "win_own", "win_other", "cooloff", "screen_fail", "sales", "perf_days", "created"])
+    # 個人の「先週までの平均」用に、先週の前の4週ぶんを週ごとに出す（資料のクローザーページが点線で使う）
+    hist_rows = []
+    for i in range(HISTORY_WEEKS, 0, -1):
+        ws = last_monday - datetime.timedelta(weeks=i)
+        for name, vals in build_results(members, ws, ws + datetime.timedelta(days=6)).items():
+            hist_rows.append({"week_start": ws.isoformat(), "name": name, **vals})
+    write_csv(os.path.join(out_dir, "results_history.csv"), hist_rows,
+              ["week_start", "name", "visits", "home", "face", "target", "talk", "appo",
+               "meet_own", "meet_other", "win_own", "win_other", "cooloff", "screen_fail", "sales", "perf_days", "created"])
     write_config_csv(os.path.join(out_dir, "config.csv"), config)
     write_csv(os.path.join(out_dir, "totals.csv"),
               [{"agency": a, "visits": v[0], "appo": v[1], "meet": v[2], "win": v[3], "sales": v[4]} for a, v in totals.items()],

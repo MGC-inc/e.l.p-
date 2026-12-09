@@ -431,6 +431,7 @@ def load_all(inp, strict=False):
     for r in csv.DictReader(io.StringIO(load(inp, "results.csv", "RESULTS_URL"))):
         d = {k: float(v or 0) for k, v in r.items() if k != "name"}
         for k in ("home", "face", "target", "talk", "cooloff", "screen_fail", "meet_own", "meet_other", "win_own", "win_other"): d.setdefault(k, 0.0)
+        d.setdefault("created", 0.0)
         d.setdefault("perf_days", 7.0)  # サンプル等で列が無ければ「行あり」扱い
         d["meet"] = d["meet_own"] + d["meet_other"]; d["win"] = d["win_own"] + d["win_other"]   # 商談・契約の合計は自アポ+他アポ
         res[r["name"]] = d

@@ -26,6 +26,7 @@ import build_all as B
 from zoneinfo import ZoneInfo
 import closer_results as CR
 import budget_pages as BP
+import closer_page as CP
 
 plt.rcParams["pdf.fonttype"] = 42
 NAVY, BLUE, TEAL, GOLD, SILVER, BRONZE = "#1F3A5F", "#2E6DA4", "#3B8EA5", "#E0A100", "#9AA5B1", "#B87333"
@@ -535,7 +536,7 @@ def hw_wrap(text):
     return "\n".join(lines), fs, len(lines)
 
 
-def person(pdf, name, mem, res, pdca, cfg, n):
+def _person_page(pdf, name, mem, res, pdca, cfg, n, closer_view=False):
     """1人1枚：上段に「先週の宣言の振り返り」、下段にKPI（平均比・最優先の改善項目・4つの質問）をまとめる
     （2026-11-03 今川さん指示:「宣言がズラーっと並んでからKPIがズラーっと並ぶ出力はやめる」）。
     データのない人は、この関数ではなく no_data_page に1ページでまとめる。"""
@@ -571,6 +572,10 @@ def person(pdf, name, mem, res, pdca, cfg, n):
             fig.text(0.2, y0 + strip_h / 2, f"宣言のデータがありません　理由：{why}\n→ MTの最初に口頭で先週の宣言を確認", fontsize=11.5,
                      color=RED, va="center", linespacing=1.4)
         fig.text(0.92, y0 + strip_h / 2, "◎ ○ ×", fontsize=15, ha="center", va="center", color=LINE)
+    if closer_view:   # クローザーは、アポ側とクロ側を1ページにまとめた表示（closer_page.py。2026-12-09 今川さん指示）
+        CP.body(fig, sys.modules[__name__], name, mem, res, cfg, top - strip_h - 0.015)
+        save(pdf, fig)
+        return n + 1
     # 下段（KPI）は、元の配置（高さ0.08〜0.82）を、上段を除いた残りの高さに縮めて置く
     k = (top - strip_h - (0.02 if strip_h else 0.04) - 0.05) / 0.74
     Y = lambda y: 0.05 + (y - 0.08) * k
@@ -661,6 +666,20 @@ def person(pdf, name, mem, res, pdca, cfg, n):
         fig.text(0.615, Y(0.255) - i * 0.045 * k, q, fontsize=13, color=INK)
     save(pdf, fig)
     return n + 1
+
+
+class _Null:
+    """課題（ISSUES）を集めるためだけに従来の個人ページを一度描く（ページには出さない）"""
+    def savefig(self, fig):
+        pass
+
+
+def person(pdf, name, mem, res, pdca, cfg, n):
+    """個人ページ。クローザー（管理メインの人を除く）は、アポ側とクロ側を1ページにまとめた版（closer_page.py）。"""
+    if mem[name]["role"] == "closer" and mem[name].get("is_manager") != "yes":
+        _person_page(_Null(), name, mem, res, pdca, cfg, n)   # 課題（weekly_issues.json）だけ集める
+        return _person_page(pdf, name, mem, res, pdca, cfg, n, closer_view=True)
+    return _person_page(pdf, name, mem, res, pdca, cfg, n)
 
 
 def no_data_page(pdf, names, mem, pdca, cfg, n):
@@ -894,6 +913,7 @@ def build_deck(path, agency, members, mem, res, pdca, cfg):
 def main(inp, out, strict=False):
     mem, res, cfg, pdca = B.load_all(inp, strict)
     cfg["budget_rows"] = BP.load(inp)   # 各自の予算の達成状況ページ用（budget_pages.py）
+    cfg["hist"] = CP.load_hist(inp)   # 個人の先週までの実績（クローザーページの点線用）
     cfg["closer_rows"] = CR.load(inp)   # クローザーの自アポ・他アポ別の結果ページ用（closer_results.py）
     cfg["last_monday"] = datetime.date.fromisoformat(cfg["data_week_start"]) if cfg.get("data_week_start") else \
         datetime.date.today() - datetime.timedelta(days=datetime.date.today().weekday() + 7)

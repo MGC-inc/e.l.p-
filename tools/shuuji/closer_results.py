@@ -107,9 +107,7 @@ def pages(pdf, ctx, rows, agency, mem, last_monday, n):
     order = sorted(closers, key=lambda c: (-count(rows, last, [c])["total"], c))
     n = summary(pdf, ctx, rows, order, wk, n)
     n = team_trend(pdf, ctx, rows, order, wk, agency, n)
-    for c in order:
-        if count(rows, last, [c])["total"]:
-            n = one(pdf, ctx, rows, c, wk, n)
+    # 1人1枚（one）は、個人ページ（closer_page.py）にまとめたので出さない（2026-12-09 今川さん指示）
     return n
 
 
