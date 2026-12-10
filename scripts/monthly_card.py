@@ -27,6 +27,7 @@ import calendar
 import collections
 import datetime as dt
 import json
+import time
 import math
 import os
 import sys
@@ -425,7 +426,7 @@ def main() -> int:
     args = ap.parse_args()
     load_env()
     if args.plan == "supabase":   # monthly_plan.py --publish が置いた計画（非公開バケット）
-        u = os.environ["ELP_SUPABASE_URL"].rstrip("/") + f"/storage/v1/object/deal-recordings/plans/{args.month}.json"
+        u = os.environ["ELP_SUPABASE_URL"].rstrip("/") + f"/storage/v1/object/deal-recordings/plans/{args.month}.json?t={int(time.time())}"   # 更新直後に古い計画が返らないよう、毎回URLを変える
         k = os.environ["ELP_SUPABASE_SERVICE_ROLE_KEY"]
         plan = json.load(urllib.request.urlopen(urllib.request.Request(u, headers={"apikey": k, "Authorization": f"Bearer {k}"}), timeout=30))
     else:
