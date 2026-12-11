@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""商談報告グループの結果を、Notion「商談案件一覧」に確認なしで反映する（今川さん指示 2026-12-11:「商談の結果の変更も自動で」）。
+
+report_digest.py が商談報告の発言を読み取った商談（customer/closer/appointer/result/amount_man…）を受け取り、
+  ・すでにNotionに同じ商談があれば、結果が変わっているときだけ更新する（結果履歴に追記。契約の金額・工事予定日も反映）
+  ・無ければ新しい行を作る
+どちらも「結果なし」「要確認」のもの、クローザーが特定できないもの、同名の候補が複数あるものは反映せず、一覧で今川さんに知らせる。
+同じ内容で何度実行しても、2回目以降は何も変わらない。
+
+Notionの「結果」は 契約／保留／失注／クーリングオフ／審査落ち／AC を区別して持つ（審査落ちとクーリングオフは別の結果。2026-12-11 今川さん指示）。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from monthly_budget_floor import notion, prop_text, query_all  # noqa: E402
+
+DEAL_DS = "8958bbaf-2c24-4e94-97b2-4c801e60cb37"
+BUDGET_DS = "b1809b1a-e82d-4032-ac86-a32d165d475d"
+V = "2025-09-03"
+RESULTS = ("契約", "保留", "失注", "クーリングオフ", "審査落ち", "AC")
+CANCELLED = ("クーリングオフ", "審査落ち")
+LOOKBACK_DAYS = 45
+JST = dt.timezone(dt.timedelta(hours=9))
+
+_cache: dict = {}
+
+
+def rt(s: str) -> list[dict]:
+    return [{"type": "text", "text": {"content": s[i:i + 1900]}} for i in range(0, len(s), 1900)] or [{"type": "text", "text": {"content": ""}}]
+
+
+def options(prop: str) -> set[str]:
+    if "opts" not in _cache:
+        ds = notion("GET", f"/data_sources/{DEAL_DS}", None, V)
+        _cache["opts"] = {k: {o["name"] for o in p[p["type"]]["options"]} for k, p in ds["properties"].items() if p["type"] in ("select", "multi_select")}
+    return _cache["opts"].get(prop, set())
+
+
+def norm_name(n: str) -> str:
+    return (n or "").replace("斉", "齊").replace("齋", "齊").replace("澤", "沢").replace("邉", "辺").replace("邊", "辺").replace("　", "").replace(" ", "").strip()
+
+
+def pick_option(prop: str, raw: str) -> str:
+    """報告の名前を、Notionの選択肢のどれかに合わせる（無ければ空）。"""
+    raw = norm_name(raw)
+    if not raw:
+        return ""
+    opts = options(prop)
+    for o in opts:
+        if norm_name(o) == raw:
+            return o
+    hit = [o for o in opts if len(norm_name(o)) >= 2 and (raw.startswith(norm_name(o)) or norm_name(o).startswith(raw) or (len(raw) >= 2 and norm_name(o).endswith(raw)))]
+    return hit[0] if len(hit) == 1 else ""
+
+
+def agency_of(name: str) -> str:
+    """今月の予算DBの代理店欄から、その人の代理店を引く。"""
+    if "ag" not in _cache:
+        m = {}
+        for p in query_all(f"/data_sources/{BUDGET_DS}/query", None, V):
+            n, a = prop_text(p, "メンバー"), prop_text(p, "代理店")
+            if n and a:
+                m[n] = a
+        _cache["ag"] = m
+    return _cache["ag"].get(name, "")
+
+
+def open_rows() -> list[dict]:
+    if "rows" not in _cache:
+        since = (dt.datetime.now(JST).date() - dt.timedelta(days=LOOKBACK_DAYS)).isoformat()
+        _cache["rows"] = query_all(f"/data_sources/{DEAL_DS}/query", {"property": "商談日時", "date": {"on_or_after": since}}, V)
+    return _cache["rows"]
+
+
+def base(n: str) -> str:
+    return re.sub(r"[（(].*?[）)]", "", n or "").strip()
+
+
+def find(customer: str, closer: str, day: dt.date) -> tuple[dict | None, str]:
+    """同じお客様・同じクローザーの、直近の商談を探す。戻り値 (行, 理由)。複数で決められないときは (None, 'ambiguous')。"""
+    cands = [p for p in open_rows() if base(prop_text(p, "お客様名")) == base(customer) and prop_text(p, "クローザー") == closer]
+    if not cands:
+        return None, ""
+    def d(p):
+        return (((p["properties"].get("商談日時") or {}).get("date") or {}).get("start") or "")[:10]
+    same = [p for p in cands if d(p) == day.isoformat()]
+    if len(same) == 1:
+        return same[0], ""
+    if len(same) > 1:
+        return None, "ambiguous"
+    return sorted(cands, key=d)[-1], ""
+
+
+def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[str], list[str]]:
+    """戻り値: (反映した内容の行, 要確認の行)"""
+    done: list[str] = []
+    todo: list[str] = []
+    for dl in deals:
+        cust, res = (dl.get("customer") or "").strip(), dl.get("result")
+        closer = pick_option("クローザー", dl.get("closer") or "")
+        if res not in RESULTS:
+            if res in ("要確認", "結果なし") or dl.get("note"):
+                todo.append(f"{cust or '?'}：{'結果が書かれていません' if res == '結果なし' else '結果が読み取れません'}")
+            continue
+        if cust in ("不明", "?", "") or "不明" in cust:
+            todo.append(f"お客様名が読み取れない報告があります（{res}・クローザー{dl.get('closer') or '不明'}）")
+            continue
+        if not closer:
+            todo.append(f"{cust or '?'}：クローザー（{dl.get('closer') or '不明'}）を特定できません")
+            continue
+        amount = None
+        if res == "契約" and dl.get("amount_man"):
+            try:
+                amount = round(float(dl["amount_man"]) * 10000)
+            except (TypeError, ValueError):
+                amount = None
+        row, why = find(cust, closer, day)
+        if why == "ambiguous":
+            todo.append(f"{cust}（{closer}）：同じ日に同名の商談が複数あります")
+            continue
+        if row is not None:
+            old = prop_text(row, "結果")
+            props: dict = {}
+            line = []
+            allowed = (old in ("", "商談予定", "保留", "失注", "AC") or (old == "契約" and res in CANCELLED))   # 古い報告の再投稿で結果が逆戻りしないように
+            if old != res and allowed:
+                props["結果"] = {"status": {"name": res}}
+                hist = prop_text(row, "結果履歴")
+                props["結果履歴"] = {"rich_text": rt((hist + "\n" if hist else "") + f"{day.isoformat()} {res}（商談報告グループ）")}
+                line.append(f"結果 {old or '未設定'}→{res}")
+            cur = (row["properties"].get("売上金額") or {}).get("number")
+            if res == "契約" and amount and not cur:
+                props["売上金額"] = {"number": amount}
+                line.append(f"金額 {amount / 10000:g}万（税込）")
+            elif res == "契約" and amount and cur and abs(cur - amount) > 1:   # 金額は、すでに入っているものを自動では書き換えない（読み取りの誤りを避ける）
+                todo.append(f"{cust}（{closer}）：金額がNotion {cur / 10000:g}万と、報告から読んだ {amount / 10000:g}万で違います。Notionのままにしています")
+            if res == "契約" and dl.get("work_date") and not ((row["properties"].get("工事予定日") or {}).get("date")):
+                m = re.search(r"(\d{1,2})/(\d{1,2})", dl["work_date"])
+                if m:
+                    y = day.year + (1 if int(m.group(1)) < day.month - 6 else 0)
+                    props["工事予定日"] = {"date": {"start": f"{y}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"}}
+                    line.append(f"工事予定日 {m.group(1)}/{m.group(2)}")
+            if old != res and not allowed:
+                todo.append(f"{cust}（{closer}）：Notionは「{old}」、報告は「{res}」。逆戻りになるため反映していません")
+            if props:
+                if not dry:
+                    notion("PATCH", f"/pages/{row['id']}", {"properties": props}, V)
+                done.append(f"更新：{cust}（{closer}）" + "／".join(line))
+            continue
+        # 新規作成
+        appo = pick_option("アポインター", dl.get("appointer") or "")
+        dt_start = f"{day.isoformat()}"
+        m = re.search(r"(\d{1,2})\s*時(?:\s*(\d{1,2})\s*分|半)?", dl.get("time") or "")
+        if m:
+            mm = 30 if "半" in (dl.get("time") or "") else int(m.group(2) or 0)
+            dt_start = f"{day.isoformat()}T{int(m.group(1)):02d}:{mm:02d}:00+09:00"
+        props = {
+            "お客様名": {"title": rt(cust)},
+            "商談日時": {"date": {"start": dt_start}},
+            "結果": {"status": {"name": res}},
+            "クローザー": {"select": {"name": closer}},
+            "結果履歴": {"rich_text": rt(f"{day.isoformat()} {res}（商談報告グループ）")},
+            "初回登録時_保留": {"checkbox": res == "保留"},
+        }
+        if appo:
+            props["アポインター"] = {"select": {"name": appo}}
+        ag = agency_of(closer)
+        if ag in options("代理店"):
+            props["代理店"] = {"select": {"name": ag}}
+        aag = agency_of(appo) if appo else ""
+        if aag:
+            props["アポ側代理店"] = {"rich_text": rt(aag)}
+        if dl.get("area"):
+            props["エリア"] = {"rich_text": rt(dl["area"])}
+        if dl.get("appo_type") in options("アポ種別"):
+            props["アポ種別"] = {"select": {"name": dl["appo_type"]}}
+            props["ハウクリ"] = {"checkbox": dl["appo_type"] == "ハウクリ"}
+        if amount:
+            props["売上金額"] = {"number": amount}
+        if res != "契約" and dl.get("summary"):
+            props["ネック・保留理由"] = {"rich_text": rt(dl["summary"])}
+        elif dl.get("summary"):
+            props["備考"] = {"rich_text": rt(dl["summary"])}
+        if res == "契約" and dl.get("work_date"):
+            m2 = re.search(r"(\d{1,2})/(\d{1,2})", dl["work_date"])
+            if m2:
+                props["工事予定日"] = {"date": {"start": f"{day.year}-{int(m2.group(1)):02d}-{int(m2.group(2)):02d}"}}
+        if not dry:
+            r = notion("POST", "/pages", {"parent": {"type": "data_source_id", "data_source_id": DEAL_DS}, "properties": props}, V)
+            _cache.get("rows", []).append(r)
+        note = "" if appo else f"（アポ「{dl.get('appointer') or '不明'}」を特定できず空欄）"
+        done.append(f"新規：{cust}（{closer}）{res}" + (f" {amount / 10000:g}万（税込）" if amount else "") + note)
+    return done, todo

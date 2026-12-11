@@ -54,6 +54,7 @@ SHODAN_PROMPT = """あなたは、訪問営業会社の商談報告の読み取�
 - 「入ります」だけで結果がまだの商談は result を「結果なし」にする。
 - 声かけ・お祝い・お礼のやりとりは出さない。発言にないことは足さない。
 - 同じ商談で結果が更新されているときは、最新の結果を使う。
+- 契約の報告の末尾に「審査落ち」「クーリングオフ」とだけ書き足されている（再投稿を含む）ときは、契約後の変更なので、result はその書き足された結果にする（契約にしない）。
 
 今日の日付: {today}
 
@@ -140,16 +141,24 @@ def shodan_section(deals: list[dict]) -> list[str]:
     return out
 
 
-def build_text(day: dt.date, apo_msgs: list[dict], shodan_msgs: list[dict]) -> str:
+def build_text(day: dt.date, apo_msgs: list[dict], shodan_msgs: list[dict], apply: bool = False, dry: bool = False) -> str:
     apo = RP.parse_apo_reports(apo_msgs)
     deals = build_shodan(shodan_msgs, day)
-    lines = [f"{day.month}/{day.day} アポ・商談報告の整理（確認用）", "※ まだNotionには反映していません。いつもの /コマンド と見比べてください。"]
+    lines = [f"{day.month}/{day.day} アポ・商談報告の整理" + ("" if apply else "（確認用）"),
+             "※ 商談の結果は、確認なしでNotionに反映しています（アポ報告の日報は反映していません）。" if apply else "※ まだNotionには反映していません。いつもの /コマンド と見比べてください。"]
     a, s = apo_section(apo, day), shodan_section(deals)
     if a:
         lines += ["", *a]
     if s:
         lines += ["", *s]
     refl = [(k[0], v["reflect"]) for k, v in apo.items() if k[1] == day and v["reflect"] and not str(k[0]).startswith("?")]
+    if apply and deals:
+        import deal_reflect as DR
+        done, todo = DR.reflect(deals, day, dry=dry)
+        if done:
+            lines += ["", "【Notionに自動で反映しました】"] + [f"・{x}" for x in done]
+        if todo:
+            lines += ["", "【反映していません（要確認）】"] + [f"・{x}" for x in todo]
     if refl:
         lines += ["", f"【日報の反省文】{len(refl)}人分（学び共有ログへの登録は次の段階で行います）"]
     return "\n".join(lines)
@@ -159,6 +168,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--input")
+    ap.add_argument("--apply", action="store_true", help="商談報告の結果を、確認なしでNotionに反映する")
     args = ap.parse_args()
     CD.load_env()
     today = dt.datetime.now(CD.JST).date()
@@ -185,7 +195,7 @@ def main() -> None:
         am = [m for m in apo_msgs if m.get("ts") and RP.jst_date(m["ts"]) == d]
         sm = [m for m in shodan_msgs if m.get("ts") and RP.jst_date(m["ts"]) == d]
         try:
-            texts.append(build_text(d, am, sm))
+            texts.append(build_text(d, am, sm, apply=args.apply, dry=args.dry_run))
         except Exception as e:  # noqa: BLE001  失敗したら発言は消さずに残して、次の実行でやり直す
             print(f"整理に失敗しました（発言は残してあります。次の実行でやり直します）: {e}")
             return

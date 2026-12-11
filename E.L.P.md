@@ -37,6 +37,7 @@
 | 月次MT用の個人計画（翌月の個人予算の配分・先月×110%の目標・どこをどれだけ改善すれば何万円増えるか）を出したい | [scripts/monthly_plan.py](./scripts/monthly_plan.py)（冒頭の説明を参照。予算表への書き込みは `--write-budget` で今川さんの確認後だけ） |
 | 契約後の確認連絡（お客様への電話）の催促・ボタン更新を変えたい | [scripts/post_contract_check.py](./scripts/post_contract_check.py)（毎週水曜の催促カード）。ボタンの返事は line-webhook/api/webhook.py の handle_postcheck_button / handle_postcheck_date が受けて、商談案件一覧の「契約後確認」「契約後確認日」「工事予定日」「結果」を更新。仕様は [商談分析運用.md](./商談分析運用.md) の「契約後の確認連絡」 |
 | 施工案件の更新まとめ（夜に今川さん確認→施工担当へ）を変えたい | [scripts/construction_digest.py](./scripts/construction_digest.py)（承認の受付は line-webhook/api/webhook.py の handle_construction_digest。施工担当の登録は `scripts/add_closer.py --role construction`）。仕様は [商談分析運用.md](./商談分析運用.md) の「契約後の確認連絡」 |
+| 商談報告グループの結果をNotion商談案件一覧へ自動反映したい（22時のまとめ） | [scripts/deal_reflect.py](./scripts/deal_reflect.py)（`scripts/report_digest.py --apply` から呼ばれる。金額の上書きはせず、不一致・結果不明は要確認として今川さんに通知） |
 | 施工案件の「浮き・足りない」（AZ未共有・浄水器/バブル未発送など）を確認したい | [scripts/construction_watch.py](./scripts/construction_watch.py)（毎晩19:47 JSTに今川さんだけへ。0件なら何も送らない） |
 | 今川さん宛ての質問・確認を0:00にまとめて送りたい／深夜に答えた返信を朝6:00以降に返したい | [scripts/quiet_hours.py](./scripts/quiet_hours.py)（送信してよい時間帯の判定）＋ [scripts/flush_deferred.py](./scripts/flush_deferred.py)（保留した返信を朝に送る。毎朝6:07 JSTのRoutine） |
 | 録音が見つからなかった保留転換の案件を、録音が届いたあとに分析し直したい | [scripts/hold_transition_retry.py](./scripts/hold_transition_retry.py)（録音待ちの登録と、毎日の再確認。保留転換検知Routineから呼ぶ） |
