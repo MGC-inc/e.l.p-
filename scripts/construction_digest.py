@@ -143,9 +143,63 @@ def _entry_cards(cards: list[tuple[dict, object]]) -> list[dict]:
     return msgs
 
 
+PROGRESS = ["日程調整中", "施工予定", "施工中", "延期・再調整", "完工", "中止"]
+SHIP = ["発送先確認中", "発送準備中", "一部発送", "発送済み", "到着確認済み", "要確認", "対象外"]
+
+
+def auto_apply(q: dict, today: dt.date) -> str:
+    """施工グループの発言から作った提案を、確認なしでNotionの施工案件一覧に反映する（今川さん指示 2026-12-11:
+    「LINEのグループが正なので、毎日動きがあった日は更新してNotionにも反映して」）。webhook.py の apply_group_proposal と同じ中身。
+    すでに完工・中止の案件は変えない。戻り値は結果の一文。"""
+    from monthly_budget_floor import notion
+    V = "2025-09-03"
+    cid, name = q["cid"], q.get("name", "")
+    page = notion("GET", f"/pages/{cid}", None, V)
+    def txt(k):
+        pr = (page["properties"].get(k) or {})
+        t = pr.get("type")
+        if t in ("rich_text", "title"):
+            return "".join(x.get("plain_text", "") for x in pr[t])
+        if t == "select":
+            return (pr[t] or {}).get("name", "")
+        return ""
+    if txt("進捗") in ("完工", "中止"):
+        return f"{name}：すでに「{txt('進捗')}」のため変更なし"
+    ch = q.get("changes") or {}
+    props, done = {}, []
+    if ch.get("進捗") in PROGRESS:
+        props["進捗"] = {"select": {"name": ch["進捗"]}}
+        done.append(f"進捗→{ch['進捗']}")
+    import re
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+09:00", str(ch.get("施工日時") or "")):
+        props["施工日時"] = {"date": {"start": ch["施工日時"]}}
+        done.append(f"施工日時→{ch['施工日時'][5:16].replace('T', ' ')}")
+    if ch.get("機器発送状況") in SHIP:
+        props["機器発送状況"] = {"select": {"name": ch["機器発送状況"]}}
+        done.append(f"機器発送→{ch['機器発送状況']}")
+    note = (q.get("note") or "").strip()
+    if note:
+        old = txt("次の確認")
+        props["次の確認"] = {"rich_text": [{"type": "text", "text": {"content": ((old + "\n") if old else "") + f"[{today.month}/{today.day} グループ] {note}"}}]}
+        done.append("次の確認に追記")
+    if not props:
+        return f"{name}：反映する項目なし"
+    notion("PATCH", f"/pages/{cid}", {"properties": props}, V)
+    if ch.get("進捗") == "完工":   # 紐づく商談案件にも完工日を入れる
+        try:
+            deal = [x["id"] for x in ((page.get("properties") or {}).get("商談案件") or {}).get("relation") or []]
+            if deal:
+                d = str(q.get("done_date") or today.isoformat())
+                notion("PATCH", f"/pages/{deal[0]}", {"properties": {"完工日": {"date": {"start": d}}, "完工確認済み": {"checkbox": True}}}, V)
+                done.append(f"商談案件の完工日→{d}")
+        except Exception as e:  # noqa: BLE001
+            done.append(f"商談案件の完工日は未反映（要確認: {e}）")
+    return f"{name}：" + "／".join(done)
+
+
 def group_summary(today: dt.date, dry: bool) -> None:
     """施工案件グループの発言を、案件ごとの要点にして、今川さんだけに知らせる（施工担当へは送らない）。
-    発言の全文は送らない（保存期間内はSupabaseに残る）。Notionへの反映は、［反映］を押したときだけ（webhook.py の handle_group_proposal）。
+    発言の全文は送らない（保存期間内はSupabaseに残る）。Notionへの反映は、確認なしで自動で行う（2026-12-11 今川さん指示。候補が複数のものだけ［反映］を押したとき）。
     グループがG.LかAZかは、今川さんが「グループ登録 xxxx G.L」と教える（未登録のグループは末尾4文字で見分ける）。"""
     if not dry:
         purge_old()
@@ -195,6 +249,27 @@ def group_summary(today: dt.date, dry: bool) -> None:
     props_ids = [(q, i) for q, i in zip(props, ids) if not q.get("basis")]
     props = [q for q, _ in props_ids]
     ids = [i for _, i in props_ids]
+    # 確認なしでNotionに反映する（時刻の突き合わせで候補が複数のものだけは、確認カードのまま残す）
+    auto_done: list[str] = []
+    if not dry and admin_uid:
+        keep_cards = []
+        for q, i in cards:
+            if q.get("group_key"):
+                keep_cards.append((q, i)); continue
+            try:
+                auto_done.append(auto_apply(q, today)); sb("PATCH", f"deal_recordings?id=eq.{i}", {"status": "proposal_applied"})
+            except Exception as e:  # noqa: BLE001
+                print(f"自動反映に失敗（確認カードに残します）: {q.get('name')} {e}"); keep_cards.append((q, i))
+        cards = keep_cards
+        keep = []
+        for q, i in props_ids:
+            try:
+                auto_done.append(auto_apply(q, today)); sb("PATCH", f"deal_recordings?id=eq.{i}", {"status": "proposal_applied"})
+            except Exception as e:  # noqa: BLE001
+                print(f"自動反映に失敗（確認に残します）: {q.get('name')} {e}"); keep.append((q, i))
+        props_ids = keep
+        props = [q for q, _ in props_ids]
+        ids = [i for _, i in props_ids]
     unlabeled = []
     counts: dict[str, int] = {}
     for gid, n in by_group.items():
@@ -249,6 +324,8 @@ def group_summary(today: dt.date, dry: bool) -> None:
             pt = _propose_text(q)
             if pt:
                 lines.append(f"　反映案：{pt}（No.{i}）")
+    if auto_done:
+        lines += ["", "【Notionに自動で反映しました】"] + [f"・{x}" for x in auto_done]
     if props:
         lines += ["", "押すまでNotionは変わりません。反映してよいものを選んでください。"]
     if unlabeled:
