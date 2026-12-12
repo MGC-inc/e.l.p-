@@ -1,0 +1,79 @@
+name: routines
+
+# モデル（Claude）を使わない定期処理を、GitHub Actionsでまとめて動かす（2026-12-08 今川さん指示：無駄なトークン使用の削減）。
+# 以前はClaudeのRoutineが毎回このスクリプトを起こして結果を報告していた。0件の日がほとんどなので、決定的コードだけで動かす。
+# GitHub Actionsの定刻起動は数分〜数時間遅れることがある。送信が深夜帯（0:30〜6:00 JST）に入る場合はスクリプトが「見送り」にする。
+# 【準備中】下の「…Gemini」「検知」4本（deal_batch / cooling_off / hold_transition / report_digest）は、GitHubのSecretsに GEMINI_API_KEY を入れるまで
+#   時刻起動を外し、手動実行（workflow_dispatch）だけにしてある。Claudeの旧Routineが動いているうちは二重通知になるため。切り替えるときに cron を戻す。
+# Geminiを使う処理は、リポジトリのSecretsに GEMINI_API_KEY が必要（無いと分析を飛ばす／止まる）。施工グループの要点（group_extract）は別のRoutineのまま。
+#
+#   cron(UTC)        JST          処理
+#   07 21 * * *      06:07        深夜に保留した返信を送る（flush_deferred.py）
+#   50 22 * * *      07:50        KPI実績の日次反映（kpi_actuals_sync.py）
+#   57 08 * * *      17:57        宿題の前日リマインド（homework_reminder.py --when eve）
+#   43 11 * * *      20:43        宿題の実行チェック（homework_reminder.py --when check）
+#   10 14 * * *      23:10        施工案件の更新まとめ（construction_digest.py）
+#   15 14 * * *      23:15        施工案件の見落としチェック（construction_watch.py）
+#   47 23 * * *      08:47        契約後の確認連絡の催促（post_contract_check.py）
+#   07 01 * * 4      木 10:07     アポ録音の送信を促す（apo_recording_prompt.py）
+#   00 12 * * *      21:00        録音分析（アポ＋商談。deal_batch.py）…Gemini
+#   00 00 * * *      09:00        クーリングオフ検知（notion_watch.py cooling_off）
+#   00 01 * * *      10:00        保留転換検知（notion_watch.py hold_transition）
+#   00 13 * * *      22:00        アポ・商談報告の整理（report_digest.py）…Gemini
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "実行する処理"
+        type: choice
+        options: [report_digest, deal_batch, cooling_off, hold_transition, flush_deferred, kpi_actuals_sync, homework_eve, homework_check, construction_digest, construction_watch, post_contract_check, apo_recording_prompt]
+        default: post_contract_check
+  schedule:
+    - cron: "7 21 * * *"
+    - cron: "50 22 * * *"
+    - cron: "57 8 * * *"
+    - cron: "43 11 * * *"
+    - cron: "10 14 * * *"
+    - cron: "15 14 * * *"
+    - cron: "47 23 * * *"
+    - cron: "7 1 * * 4"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: 処理を決める
+        id: pick
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          JOB_INPUT: ${{ inputs.job }}
+        run: |
+          case "${JOB_INPUT:-$SCHEDULE}" in
+            "7 21 * * *"|flush_deferred)            CMD="scripts/flush_deferred.py" ;;
+            "50 22 * * *"|kpi_actuals_sync)         CMD="scripts/kpi_actuals_sync.py" ;;
+            "57 8 * * *"|homework_eve)              CMD="scripts/homework_reminder.py --when eve" ;;
+            "43 11 * * *"|homework_check)           CMD="scripts/homework_reminder.py --when check" ;;
+            "10 14 * * *"|construction_digest)      CMD="scripts/construction_digest.py" ;;
+            "15 14 * * *"|construction_watch)       CMD="scripts/construction_watch.py" ;;
+            "47 23 * * *"|post_contract_check)      CMD="scripts/post_contract_check.py" ;;
+            "7 1 * * 4"|apo_recording_prompt)       CMD="scripts/apo_recording_prompt.py" ;;
+            "0 12 * * *"|deal_batch)                CMD="scripts/deal_batch.py" ;;
+            "0 0 * * *"|cooling_off)                CMD="scripts/notion_watch.py cooling_off" ;;
+            "0 1 * * *"|hold_transition)            CMD="scripts/notion_watch.py hold_transition" ;;
+            "0 13 * * *"|report_digest)             CMD="scripts/report_digest.py" ;;
+            *) echo "未対応の起動: ${JOB_INPUT:-$SCHEDULE}"; exit 1 ;;
+          esac
+          echo "cmd=$CMD" >> "$GITHUB_OUTPUT"
+      - name: 実行
+        env:
+          DEAL_LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.DEAL_LINE_CHANNEL_ACCESS_TOKEN }}
+          IMAGAWA_LINE_USER_ID: ${{ secrets.IMAGAWA_LINE_USER_ID }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          ELP_SUPABASE_URL: ${{ secrets.ELP_SUPABASE_URL }}
+          ELP_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.ELP_SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CMD: ${{ steps.pick.outputs.cmd }}
+        run: python3 $CMD
