@@ -728,6 +728,11 @@ DAY_NOTICE = {
 }
 
 
+PERSON_NOTICE = {   # (日付, 名前) → その人だけへの一言
+    ("2026-12-13", "安達"): "🔥 安達さん、今日が初商談！初商談、決めちゃってください！",
+}
+
+
 def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date,
                  homework: str | None = None, ask_homework: bool = False) -> dict:
     """横に2枚（今日の必達／今月の着地と予算）のカルーセル。1通として数える。"""
@@ -738,7 +743,7 @@ def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date
         body.append({"type": "text", "text": ZERO_REASON.format(k=m["zero_streak"]), "size": "sm", "wrap": True, "color": "#444444"})
     else:
         body.append({"type": "text", "text": status, "size": "sm", "wrap": True, "color": color})
-    notice = DAY_NOTICE.get(today.isoformat()) if m.get("role") == "アポインター" else None   # アポインターだけに出す（今川さん指示）
+    notice = PERSON_NOTICE.get((today.isoformat(), m.get("name"))) or (DAY_NOTICE.get(today.isoformat()) if m.get("role") == "アポインター" else None)   # アポインターだけに出す（今川さん指示）
     if notice:   # 日付指定のお知らせ（その日の朝だけ、カードの一番上に強調して出す）
         body.insert(0, {"type": "box", "layout": "vertical", "backgroundColor": "#FDECEA", "cornerRadius": "md", "paddingAll": "md",
                         "contents": [{"type": "text", "text": notice, "weight": "bold", "size": "md", "wrap": True, "color": "#B3261E"}]})
