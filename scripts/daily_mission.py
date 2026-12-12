@@ -738,7 +738,7 @@ def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date
         body.append({"type": "text", "text": ZERO_REASON.format(k=m["zero_streak"]), "size": "sm", "wrap": True, "color": "#444444"})
     else:
         body.append({"type": "text", "text": status, "size": "sm", "wrap": True, "color": color})
-    notice = DAY_NOTICE.get(today.isoformat())
+    notice = DAY_NOTICE.get(today.isoformat()) if m.get("role") == "アポインター" else None   # アポインターだけに出す（今川さん指示）
     if notice:   # 日付指定のお知らせ（その日の朝だけ、カードの一番上に強調して出す）
         body.insert(0, {"type": "box", "layout": "vertical", "backgroundColor": "#FDECEA", "cornerRadius": "md", "paddingAll": "md",
                         "contents": [{"type": "text", "text": notice, "weight": "bold", "size": "md", "wrap": True, "color": "#B3261E"}]})
