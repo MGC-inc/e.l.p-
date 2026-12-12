@@ -723,6 +723,11 @@ def line_push(to: str, messages: list) -> int | str:
         return f"ERROR {e.code} {e.read().decode()[:200]}"
 
 
+DAY_NOTICE = {
+    "2026-12-13": "🎙 お願い：今日のベストアポの録音を、このBotに1件送ってください！",
+}
+
+
 def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date,
                  homework: str | None = None, ask_homework: bool = False) -> dict:
     """横に2枚（今日の必達／今月の着地と予算）のカルーセル。1通として数える。"""
@@ -733,6 +738,10 @@ def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date
         body.append({"type": "text", "text": ZERO_REASON.format(k=m["zero_streak"]), "size": "sm", "wrap": True, "color": "#444444"})
     else:
         body.append({"type": "text", "text": status, "size": "sm", "wrap": True, "color": color})
+    notice = DAY_NOTICE.get(today.isoformat())
+    if notice:   # 日付指定のお知らせ（その日の朝だけ、カードの一番上に強調して出す）
+        body.insert(0, {"type": "box", "layout": "vertical", "backgroundColor": "#FDECEA", "cornerRadius": "md", "paddingAll": "md",
+                        "contents": [{"type": "text", "text": notice, "weight": "bold", "size": "md", "wrap": True, "color": "#B3261E"}]})
     footer = [
         {"type": "button", "style": "primary", "color": "#1F3A5F", "action": {"type": "message", "label": "今日やる！", "text": "今日やる！"}},
         {"type": "button", "style": "secondary", "action": {"type": "message", "label": "今月の進み具合を見る", "text": "今月の進み具合を見る"}},
@@ -766,7 +775,7 @@ def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date
           "hero": {"type": "image", "url": url2, "size": "full", "aspectMode": "fit", "aspectRatio": f"1040:{h2}"},
           "body": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": body2}}
     what, num = ("契約", m["contract_today"]) if m["contract_mode"] else ("アポ", m["today_target"])
-    alt = f"【今日の任された数字】{what}{num}件｜{status}" + (f"｜今週の狙い+{man(m['money']['week_aim'])}" if m["money"] else "")
+    alt = (("【お願い】今日のベストアポの録音をBotに1件送ってください！" if notice else "") + f"【今日の任された数字】{what}{num}件｜{status}" + (f"｜今週の狙い+{man(m['money']['week_aim'])}" if m["money"] else ""))
     return {"type": "flex", "altText": alt, "contents": {"type": "carousel", "contents": [b1, b2]}}
 
 
