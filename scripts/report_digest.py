@@ -145,7 +145,7 @@ def build_text(day: dt.date, apo_msgs: list[dict], shodan_msgs: list[dict], appl
     apo = RP.parse_apo_reports(apo_msgs)
     deals = build_shodan(shodan_msgs, day)
     lines = [f"{day.month}/{day.day} アポ・商談報告の整理" + ("" if apply else "（確認用）"),
-             "※ 商談の結果は、確認なしでNotionに反映しています（アポ報告の日報は反映していません）。" if apply else "※ まだNotionには反映していません。いつもの /コマンド と見比べてください。"]
+             "※ 商談の結果・アポ報告/日報の数字は、確認なしでNotionに反映しています。" if apply else "※ まだNotionには反映していません。いつもの /コマンド と見比べてください。"]
     a, s = apo_section(apo, day), shodan_section(deals)
     if a:
         lines += ["", *a]
@@ -159,6 +159,13 @@ def build_text(day: dt.date, apo_msgs: list[dict], shodan_msgs: list[dict], appl
             lines += ["", "【Notionに自動で反映しました】"] + [f"・{x}" for x in done]
         if todo:
             lines += ["", "【反映していません（要確認）】"] + [f"・{x}" for x in todo]
+    if apply and apo:
+        import apo_reflect as AR
+        done, todo = AR.reflect_apo(apo, day, dry=dry)
+        if done:
+            lines += ["", "【実績DBに自動で反映しました（アポ・日報）】"] + [f"・{x}" for x in done]
+        if todo:
+            lines += ["", "【実績DBに反映していません（要確認：アポ・日報）】"] + [f"・{x}" for x in todo]
     if refl:
         lines += ["", f"【日報の反省文】{len(refl)}人分（学び共有ログへの登録は次の段階で行います）"]
     return "\n".join(lines)
