@@ -87,11 +87,11 @@ def apo_section(apo: dict, day: dt.date) -> list[str]:
     if not rows:
         return []
     rows.sort(key=lambda kv: -max(kv[1]["max"], len(kv[1]["lines"])))
-    total = sum(max(v["max"], len(v["lines"])) for _, v in rows if not str(_).startswith("?"))
+    total = sum(RP.apo_count(v) for _, v in rows if not str(_).startswith("?"))
     out = [f"【アポ報告】合計 {total}件"]
     warn = []
     for name, v in rows:
-        n = max(v["max"], len(v["lines"]))
+        n = RP.apo_count(v)
         nip = v["nippo"]
         if str(name).startswith("?"):
             warn.append(f"表示名「{name[1:]}」が変換表にありません（アポ{n}件）")
@@ -100,7 +100,7 @@ def apo_section(apo: dict, day: dt.date) -> list[str]:
             rep = nip.get("アポ数")
             mark = "✓" if rep == n else f"⚠日報{rep}件"
             if rep != n:
-                warn.append(f"{name}：💧の最大{v['max']}／行数{len(v['lines'])}／日報{rep}")
+                warn.append(f"{name}：お客様名{n}件／日報{rep}件")
             out.append(f"・{name} {n}件（日報あり{mark}）")
         else:
             out.append(f"・{name} {n}件（日報なし）")

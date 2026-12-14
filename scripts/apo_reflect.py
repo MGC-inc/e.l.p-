@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from monthly_budget_floor import PERFORMANCE_DB, notion, prop_text, query_all, NOTION_VERSION_V2  # noqa: E402
 import deal_reflect as DR  # noqa: E402
+import report_parse as RP  # noqa: E402
 
 NUM_KEYS = ("訪問数", "在宅数", "対面数", "対象数", "対話数", "アポ数")
 
@@ -51,20 +52,20 @@ def reflect_apo(apo: dict, day: dt.date, dry: bool = False) -> tuple[list[str], 
             rel_of.setdefault(who, rel[:1])
     for raw, v in sorted(items, key=lambda kv: str(kv[0])):
         if str(raw).startswith("?"):
-            todo.append(f"表示名「{raw[1:]}」が変換表にありません（アポ{max(v['max'], len(v['lines']))}件）。実績DBには入れていません")
+            todo.append(f"表示名「{raw[1:]}」が変換表にありません（アポ{RP.apo_count(v)}件）。実績DBには入れていません")
             continue
         name = DR.pick_option("メンバー", raw) if raw not in opts else raw
         if name not in opts:
             todo.append(f"{raw}：実績DBのメンバー選択肢にありません（登録していません）")
             continue
-        n_lines = max(v["max"], len(v["lines"]))
+        n_lines = RP.apo_count(v)
         nip = v["nippo"]
         if nip and nip.get("アポ数") is not None and nip["アポ数"] != n_lines:
-            todo.append(f"{name}：💧は{n_lines}件、日報は{nip['アポ数']}件で食い違うため登録していません")
+            todo.append(f"{name}：お客様名は{n_lines}件、日報は{nip['アポ数']}件で食い違うため登録していません")
             continue
         vals = {k: nip[k] for k in NUM_KEYS if nip and nip.get(k) is not None}
         vals["アポ数"] = n_lines
-        lines = " / ".join(f"{t} {c}💧{n}" for t, c, n, _ in v["lines"])
+        lines = " / ".join(f"{t} {c}" for t, c, n, _ in v["lines"])
         memo = ("最終日報。" if nip else "日報なし（アポ報告のみ）。") + f"アポ報告{n_lines}件。" + (f"LINE速報：{lines}" if lines else "")
         cur = by_key.get((name, day.isoformat()))
         label = f"{name} {day.month}/{day.day}：" + "・".join(f"{k}{vals[k]}" for k in NUM_KEYS if k in vals)
