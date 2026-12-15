@@ -41,7 +41,7 @@ def member(display: str) -> tuple[str | None, str]:
     return None, "unknown"
 
 
-APO_LINE = re.compile(r"([^\s/／@＠、。,，:：]{1,12}?邸)[\s💧🛁]*(?:追い?焚き|エコメンテ|[^\d\s邸]{0,5})?\s*(\d+)(?:\s*/\s*(\d+))?")
+APO_LINE = re.compile(r"([^\s/／@＠、。,，:：💧🛁]{1,12}?邸|[^\s/／@＠、。,，:：💧🛁\d]{1,8}?(?=\s*💧))[\s💧🛁]*(?:追い?焚き|エコメンテ|[^\d\s邸]{0,5})?\s*(\d+)(?:\s*/\s*(\d+))?")
 _NUM_KEYS = [("訪問数", r"訪問数"), ("在宅数", r"在宅数"), ("対面数", r"対面数"), ("対象数", r"対象(?:者数|者|数)"),
              ("対話数", r"対話数"), ("アポ数", r"アポ数")]
 
@@ -105,5 +105,5 @@ def parse_apo_reports(msgs: list[dict]) -> dict:
                 n = int(mm.group(2))
                 rec["lines"].append((hhmm(m.get("ts")), mm.group(1).strip(), n, int(mm.group(3)) if mm.group(3) else None))
                 rec["max"] = max(rec["max"], n)
-                rec.setdefault("names", set()).add(norm(mm.group(1)))
+                rec.setdefault("names", set()).add((norm(mm.group(1)), n))
     return {k: v for k, v in out.items() if v["lines"] or v["nippo"]}
