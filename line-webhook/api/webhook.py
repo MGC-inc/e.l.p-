@@ -1445,7 +1445,7 @@ COOLING_OFF_DAYS = 8
 def cancel_flows(line_user_id: str, keep: tuple = ()) -> None:
     """メニューが押されたら、途中だった質問（フィードバック・目標・困ったメモ。宣言は残す）は閉じる。
     keepに入れた種類は閉じない（宣言は、ほかのボタンを押しても消さず、あとから続きから再開できる）。"""
-    kinds = ",".join(k for k in ("feedback", "target", "homework", "trouble", "postcheck", "payment") if k not in keep)
+    kinds = ",".join(k for k in ("feedback", "target", "homework", "trouble", "postcheck", "payment", "holdlost", "holdwin") if k not in keep)
     if kinds:
         sb("PATCH", f"deal_recordings?line_user_id=eq.{line_user_id}&storage_path=in.({kinds})"
                     "&status=like.awaiting*", {"status": "flow_cancelled"})
@@ -2694,9 +2694,23 @@ def handle_postcheck_date(event: dict, closer: dict) -> bool:
         line_reply(reply, [{"type": "text", "text": "やめました。"}])
         return True
     today = datetime.now(JST).date()
+    if text in ("未定", "まだ未定", "調整中"):   # 工事日リスケで、日程がまだ決まっていない（毎朝の確認が続く）
+        p0, problem0 = pc_load(flow_data(row).get("page"), closer)
+        if not p0:
+            flow_update(row, status="postcheck_cancelled")
+            line_reply(reply, [{"type": "text", "text": problem0}])
+            return True
+        crow = pc_construction(p0["id"])
+        notion_call("PATCH", f"pages/{p0['id']}", {"properties": {
+            "契約後確認": {"select": {"name": "工事日延期"}}, "契約後確認日": {"date": {"start": today.isoformat()}}, "工事予定日": {"date": None}}})
+        pc_note_construction(crow, f"{today.isoformat()} 営業報告：工事日がリスケ。日程は未定（お客様と調整中）", "延期・再調整")
+        pc_record_event(event["source"]["userId"], "調整中", p0, closer.get("closer_name") or "", crow)
+        flow_update(row, status="postcheck_done")
+        line_reply(reply, [{"type": "text", "text": f"{plain(p0, 'お客様名')}の工事日は「未定（調整中）」として登録しました。日程が決まるまで、毎朝確認のカードをお送りします。"}])
+        return True
     d = parse_postcheck_date(text, today)
     if not d:
-        line_reply(reply, [{"type": "text", "text": "日付が読み取れませんでした。「11/25」や「2026-11-25」の形で送ってください。"}])
+        line_reply(reply, [{"type": "text", "text": "日付が読み取れませんでした。「11/25」や「2026-11-25」の形で送ってください（決まっていないときは「未定」）。"}])
         return True
     page_id = flow_data(row).get("page")
     p, problem = pc_load(page_id, closer)
@@ -2728,12 +2742,20 @@ FOLLOW_TEXT = "アフターフォロー確認"
 PAY_TEXT = "入金確認"
 AF_PREFIX = "アフター確認 "
 PAY_PREFIX = "入金連絡 "
-AF_KINDS = {"工事連絡": "work", "サービス品": "service", "保留連絡": "hold"}
 AF_LOOKBACK_DAYS = 60
+# 1枚のカード＝「案件×確認項目」。項目ごとに、できたボタン／まだ（翌朝もう一度出す）／その他の選択肢を付ける。
+#   コード → 押したときの動き（文言は「アフター確認 <コード> <ページID>」）
+AF_ITEMS = {
+    "work": ("工事日は確定していますか？", [("工事日確定した", "確定"), ("工事日リスケ", "リスケ"), ("完工済み", "完工"), ("まだ", "まだ")]),
+    "service": ("サービス品の手配について、お客様に進捗を連絡しましたか？", [("連絡した", "サービス品"), ("まだ", "まだ")]),
+    "subsidy": ("助成金について、お客様に進捗を連絡しましたか？", [("連絡した", "助成金"), ("まだ", "まだ")]),
+    "hold": ("契約を促す連絡はできていますか？", [("連絡した", "保留連絡"), ("まだ", "まだ"), ("契約になった", "保留契約"), ("失注になった", "保留失注")]),
+}
+AF_CODES = {"確定", "リスケ", "完工", "まだ", "サービス品", "助成金", "保留連絡", "保留契約", "保留失注"}
 
 
 def af_pending(name: str) -> list[tuple[dict, list[str]]]:
-    """この人の案件のうち、アフターフォローがまだのもの。[(案件, [種類...])]（scripts/followup_check.py と同じ決まり）"""
+    """この人の案件のうち、アフターフォローがまだのもの。[(案件, [work|service|subsidy|hold...])]（scripts/followup_check.py と同じ決まり）"""
     since = (datetime.now(JST).date() - timedelta(days=AF_LOOKBACK_DAYS)).isoformat()
     out = []
     for result in ("契約", "保留"):
@@ -2750,12 +2772,13 @@ def af_pending(name: str) -> list[tuple[dict, list[str]]]:
                     if p["properties"]["完工確認済み"]["checkbox"]:
                         continue
                     if plain(p, "契約後確認") != "確認済み":
-                        kinds.append("工事連絡")
-                    if p["properties"]["サービス品の有無"]["checkbox"] and not plain(p, "サービス品手配連絡日") \
-                            and plain(p, "サービス品の発注状況") != "発注済":
-                        kinds.append("サービス品")
+                        kinds.append("work")
+                    if p["properties"]["サービス品の有無"]["checkbox"] and not plain(p, "サービス品手配連絡日"):
+                        kinds.append("service")
+                    if p["properties"]["助成金あり"]["checkbox"] and not plain(p, "助成金連絡日"):
+                        kinds.append("subsidy")
                 elif not plain(p, "保留フォロー連絡日"):
-                    kinds.append("保留連絡")
+                    kinds.append("hold")
                 if kinds:
                     out.append((p, kinds))
             if not d.get("has_more") or len(out) >= 200:
@@ -2764,30 +2787,35 @@ def af_pending(name: str) -> list[tuple[dict, list[str]]]:
     return sorted(out, key=lambda x: (plain(x[0], "結果") != "契約", plain(x[0], "商談日時")[:10]))
 
 
-AF_BTN = {"工事連絡": "工事連絡 確定した", "サービス品": "サービス品 連絡した", "保留連絡": "保留 契約を促す連絡した"}
-
-
-def af_bubble(p: dict, kinds: list[str]) -> dict:
+def af_bubbles(p: dict, kinds: list[str]) -> list[dict]:
     res = plain(p, "結果")
     amount = plain(p, "売上金額")
     sub = (f"{md(deal_signed_iso(p))}契約" + (f"｜{float(amount) / 10000:g}万円" if amount else "")) if res == "契約" else f"{md(plain(p, '商談日時'))}商談（保留）"
-    asks = {"工事連絡": "工事連絡は確定しましたか？", "サービス品": "サービス品の手配は連絡済みですか？", "保留連絡": "契約を促す連絡はできていますか？"}
-    contents = [{"type": "text", "text": plain(p, "お客様名"), "weight": "bold", "size": "md", "wrap": True},
-                {"type": "text", "text": sub, "size": "xs", "color": "#888888"}]
-    contents += [{"type": "text", "text": "・" + asks[k], "size": "sm", "wrap": True, "margin": "sm"} for k in kinds]
-    footer = [{"type": "button", "style": "primary", "height": "sm", "color": "#1F3A5F" if k != "保留連絡" else "#C0392B",
-               "action": {"type": "message", "label": AF_BTN[k][:20], "text": f"{AF_PREFIX}{k} {p['id']}"}} for k in kinds]
-    return {"type": "bubble", "size": "kilo", "body": {"type": "box", "layout": "vertical", "spacing": "xs", "contents": contents},
-            "footer": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": footer}}
+    out = []
+    for k in kinds:
+        ask, buttons = AF_ITEMS[k]
+        title = {"work": "【契約・工事】", "service": "【契約・サービス品】", "subsidy": "【契約・助成金】", "hold": "【保留】"}[k]
+        footer = [{"type": "button", "style": "secondary" if code == "まだ" else "primary", "height": "sm",
+                   "color": "#1F3A5F" if code not in ("保留失注", "まだ") else ("#C0392B" if code == "保留失注" else "#999999"),
+                   "action": {"type": "message", "label": label[:20], "text": f"{AF_PREFIX}{code} {p['id']}"}} for label, code in buttons]
+        out.append({"type": "bubble", "size": "kilo",
+                    "body": {"type": "box", "layout": "vertical", "spacing": "xs", "contents": [
+                        {"type": "text", "text": title, "size": "xs", "color": "#888888"},
+                        {"type": "text", "text": plain(p, "お客様名"), "weight": "bold", "size": "md", "wrap": True},
+                        {"type": "text", "text": sub, "size": "xs", "color": "#888888"},
+                        {"type": "text", "text": ask, "size": "sm", "wrap": True, "margin": "sm"}]},
+                    "footer": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": footer}})
+    return out
 
 
 def af_messages(name: str, items: list, head: str) -> list:
-    """案件ごとのカード（横にスワイプ。1通に最大10件）。10件を超える分は続きの通に分ける（最大3通）。"""
+    """案件×項目のカード（横にスワイプ。1通に最大10枚。最大30枚＝3通）。契約案件（工事・サービス品・助成金）を先に、保留を後に出す。"""
+    cards = [b for p, k in items for b in af_bubbles(p, k)]
     msgs = [{"type": "text", "text": head}]
-    for i in range(0, min(len(items), 30), 10):
-        chunk = items[i:i + 10]
-        msgs.append({"type": "flex", "altText": f"アフターフォロー確認（{len(chunk)}件）",
-                     "contents": {"type": "carousel", "contents": [af_bubble(p, k) for p, k in chunk]}})
+    for i in range(0, min(len(cards), 40), 10):
+        msgs.append({"type": "flex", "altText": "アフターフォロー確認", "contents": {"type": "carousel", "contents": cards[i:i + 10]}})
+    if len(cards) > 40:
+        msgs[0]["text"] += f"\n（カードは40枚まで。残り{len(cards) - 40}件は、先のものを片づけると出ます）"
     return msgs[:5]
 
 
@@ -2802,8 +2830,20 @@ def handle_followup_list(event: dict, closer: dict) -> None:
         return
     n_c = sum(1 for p, _ in items if plain(p, "結果") == "契約")
     line_reply(event["replyToken"], af_messages(name, items, (
-        f"📞 {name}さんのアフターフォロー確認（{len(items)}件）\n契約{n_c}件・保留{len(items) - n_c}件。"
-        "できているものはボタンを押してください（押すと、翌日から催促されません）。")))
+        f"📞 {name}さんのアフターフォロー確認（{len(items)}案件）\n契約{n_c}案件・保留{len(items) - n_c}案件。"
+        "できたものは「できた」のボタン、まだのものは「まだ」を押してください（まだの案件は、翌朝もう一度お知らせします）。")))
+
+
+def _hold_days(p: dict, today: date) -> int:
+    try:
+        return (today - date.fromisoformat(plain(p, "商談日時")[:10])).days
+    except ValueError:
+        return 0
+
+
+def af_history(p: dict, line: str) -> dict:
+    old = plain(p, "結果履歴")
+    return {"結果履歴": {"rich_text": rt((old + "\n" if old else "") + line)}}
 
 
 def handle_followup_button(event: dict, closer: dict) -> bool:
@@ -2812,31 +2852,112 @@ def handle_followup_button(event: dict, closer: dict) -> bool:
         return False
     m = re.match(r"^アフター確認\s+(\S+)\s+([0-9a-fA-F-]{32,36})$", text)
     reply, uid = event["replyToken"], event["source"]["userId"]
-    if not m or m.group(1) not in AF_KINDS:
+    if not m or m.group(1) not in AF_CODES:
         line_reply(reply, [{"type": "text", "text": "ボタンの内容が読み取れませんでした。メニューの『アフターフォロー確認』から押してください。"}])
         return True
-    kind, page_id = m.group(1), m.group(2)
+    code, page_id = m.group(1), m.group(2)
     try:
         p = notion_call("GET", f"pages/{page_id}")
     except Exception:
         line_reply(reply, [{"type": "text", "text": "案件が見つかりませんでした。メニューの『アフターフォロー確認』から押してください。"}])
         return True
     name = plain(p, "お客様名")
-    if plain(p, "クローザー") != (closer.get("closer_name") or ""):
+    cname = closer.get("closer_name") or ""
+    if plain(p, "クローザー") != cname:
         line_reply(reply, [{"type": "text", "text": f"{name}は、あなたの案件ではありません。"}])
         return True
-    today = datetime.now(JST).date().isoformat()
-    if kind == "工事連絡":
+    now = datetime.now(JST).date()
+    today = now.isoformat()
+    again = "\nまだの項目は、明日の朝もう一度お知らせします。"
+    if code == "まだ":
+        line_reply(reply, [{"type": "text", "text": f"了解しました。{name}は、明日の朝もう一度お知らせします。早めに連絡をお願いします。"}])
+    elif code == "確定":
         notion_call("PATCH", f"pages/{p['id']}", {"properties": {"契約後確認": {"select": {"name": "確認済み"}}, "契約後確認日": {"date": {"start": today}}}})
-        pc_record_event(uid, "確定", p, closer.get("closer_name") or "", pc_construction(p["id"]))
-        msg = f"✅ {name}の工事連絡は確定として記録しました。"
-    elif kind == "サービス品":
+        pc_record_event(uid, "確定", p, cname, pc_construction(p["id"]))
+        line_reply(reply, [{"type": "text", "text": f"✅ {name}の工事日は確定として記録しました。明日からこの項目の催促はありません。"}])
+    elif code == "完工":
+        props = {"完工確認済み": {"checkbox": True}}
+        if not plain(p, "完工日"):
+            props["完工日"] = {"date": {"start": today}}
+        notion_call("PATCH", f"pages/{p['id']}", {"properties": props})
+        line_reply(reply, [{"type": "text", "text": f"✅ {name}を完工済みにしました。お疲れさまでした！"}])
+    elif code == "リスケ":
+        flow_start(uid, "postcheck", "date", {"page": p["id"]})
+        line_reply(reply, [{"type": "text", "text": f"{name}の工事日がリスケになったのですね。新しい工事日は、いつになりましたか？\n例: 12/25 または 2026-12-25\n決まっていないときは「未定」と送ってください。\n（やめるときは「やめる」）"}])
+    elif code == "サービス品":
         notion_call("PATCH", f"pages/{p['id']}", {"properties": {"サービス品手配連絡日": {"date": {"start": today}}}})
-        msg = f"✅ {name}のサービス品の手配は連絡済みとして記録しました。"
-    else:
+        line_reply(reply, [{"type": "text", "text": f"✅ {name}のサービス品の進捗は、お客様に連絡済みとして記録しました。明日からこの項目の催促はありません。"}])
+    elif code == "助成金":
+        notion_call("PATCH", f"pages/{p['id']}", {"properties": {"助成金連絡日": {"date": {"start": today}}}})
+        line_reply(reply, [{"type": "text", "text": f"✅ {name}の助成金の進捗は、お客様に連絡済みとして記録しました。明日からこの項目の催促はありません。"}])
+    elif code == "保留連絡":
         notion_call("PATCH", f"pages/{p['id']}", {"properties": {"保留フォロー連絡日": {"date": {"start": today}}}})
-        msg = f"✅ {name}は、契約を促す連絡をした（{md(today)}）として記録しました。結果が出たら、商談報告で教えてください。"
-    line_reply(reply, [{"type": "text", "text": msg + "\n明日からの催促は、この項目についてはありません。"}])
+        line_reply(reply, [{"type": "text", "text": f"✅ {name}は、契約を促す連絡をした（{md(today)}）として記録しました。明日からこの項目の催促はありません。"
+                            "\n契約や失注になったら、このカードの「契約になった」「失注になった」か、商談報告で教えてください。"}])
+    elif code == "保留失注":
+        flow_start(uid, "holdlost", "reason", {"page": p["id"]})
+        line_reply(reply, [{"type": "text", "text": f"{name}は失注になったのですね。理由を一言で教えてください（記録に残します）。\n例: 他社に決めた／金額が合わない／家族の反対\n（理由がなければ「なし」、やめるときは「やめる」）"}])
+    elif code == "保留契約":
+        flow_start(uid, "holdwin", "amount", {"page": p["id"]})
+        line_reply(reply, [{"type": "text", "text": f"{name}は契約になったのですね。おめでとうございます！契約金額（税込・万円）を数字で教えてください。\n例: 132\n（やめるときは「やめる」）"}])
+    return True
+
+
+def handle_hold_result(event: dict, closer: dict) -> bool:
+    """保留からの「失注になった（理由）」「契約になった（金額）」の返事。経緯（保留から何日・いつ結果が出たか）をNotionに残す。"""
+    uid = event["source"]["userId"]
+    for kind in ("holdlost", "holdwin"):
+        row = flow_active(uid, kind)
+        if row:
+            break
+    else:
+        return False
+    reply = event["replyToken"]
+    if row.get("expired"):
+        line_reply(reply, [{"type": "text", "text": "時間が空いたので、いったん閉じました。もう一度『アフターフォロー確認』のカードから押してください。"}])
+        return True
+    text = event["message"]["text"].strip()
+    st = f"{kind}_cancelled"
+    if text in ("やめる", "キャンセル", "中止"):
+        flow_update(row, status=st)
+        line_reply(reply, [{"type": "text", "text": "やめました。"}])
+        return True
+    try:
+        p = notion_call("GET", f"pages/{flow_data(row).get('page')}")
+    except Exception:
+        flow_update(row, status=st)
+        line_reply(reply, [{"type": "text", "text": "案件が見つかりませんでした。もう一度カードから押してください。"}])
+        return True
+    name = plain(p, "お客様名")
+    if plain(p, "クローザー") != (closer.get("closer_name") or "") or plain(p, "結果") != "保留":
+        flow_update(row, status=st)
+        line_reply(reply, [{"type": "text", "text": f"{name}は、すでに結果が「{plain(p, '結果')}」になっているため、変更しませんでした。"}])
+        return True
+    now = datetime.now(JST).date()
+    days = _hold_days(p, now)
+    if kind == "holdlost":
+        reason = "" if text in ("なし", "ない") else text[:200]
+        props = {"結果": {"status": {"name": "失注"}},
+                 **af_history(p, f"{now.isoformat()} 保留→失注（保留から約{days}日・アフターフォローで本人が報告）" + (f"　理由：{reason}" if reason else ""))}
+        if reason:
+            old = plain(p, "ネック・保留理由")
+            props["ネック・保留理由"] = {"rich_text": rt((old + "\n" if old else "") + f"【保留→失注 {md(now.isoformat())}】{reason}")}
+        notion_call("PATCH", f"pages/{p['id']}", {"properties": props})
+        flow_update(row, status="holdlost_done")
+        line_reply(reply, [{"type": "text", "text": f"📝 {name}を「失注」にしました（保留から約{days}日）。経緯もNotionに残しました。お疲れさまでした。"}])
+        return True
+    t = text.translate(str.maketrans("０１２３４５６７８９．，", "0123456789.,")).replace(",", "").replace("万円", "").replace("万", "")
+    mm = re.search(r"\d+(?:\.\d+)?", t)
+    if not mm or not (10 <= float(mm.group()) <= 2000):
+        line_reply(reply, [{"type": "text", "text": "金額が読み取れませんでした。税込の金額を万円の数字で送ってください（例: 132）。"}])
+        return True
+    amount = round(float(mm.group()) * 10000)
+    notion_call("PATCH", f"pages/{p['id']}", {"properties": {
+        "結果": {"status": {"name": "契約"}}, "売上金額": {"number": amount}, "契約日": {"date": {"start": now.isoformat()}},
+        **af_history(p, f"{now.isoformat()} 保留→契約（保留から約{days}日・{float(mm.group()):g}万円・アフターフォローで本人が報告）")}})
+    flow_update(row, status="holdwin_done")
+    line_reply(reply, [{"type": "text", "text": f"🎉 {name}を「契約」（{float(mm.group()):g}万円・税込）にしました（保留から約{days}日）。経緯もNotionに残しました。"
+                        "\n明日の朝から、工事日の確定などのアフターフォローをお知らせします。"}])
     return True
 
 
@@ -3593,7 +3714,7 @@ def handle_new_menu(event: dict, closer: dict) -> bool:
     return (deferrable(handle_admin_answer)(event, closer) or handle_share_consent(event, closer) or handle_homework_check(event, closer)
             or handle_trouble(event, closer) or handle_homework(event, closer) or handle_talk_phase(event, closer)
             or handle_build_done(event, closer) or handle_postcheck_button(event, closer) or handle_postcheck_date(event, closer)
-            or handle_followup_button(event, closer) or handle_payment_button(event, closer) or handle_payment_date(event, closer)
+            or handle_followup_button(event, closer) or handle_hold_result(event, closer) or handle_payment_button(event, closer) or handle_payment_date(event, closer)
             or deferrable(handle_construction_digest)(event, closer) or deferrable(handle_group_register)(event, closer)
             or deferrable(handle_group_proposal)(event, closer))
 

@@ -2,8 +2,8 @@
 """契約案件・保留案件のアフターフォロー確認を、毎朝クローザーへLINEで配信する。2026-12-16 今川さん指示。
 
 確認する内容（できていなければ、翌朝もう一度催促する。できたらボタンで記録して、その項目は催促をやめる）:
-  ・契約案件（完工前）: 工事連絡は確定しているか／サービス品の手配は連絡済みか（サービス品がある案件のみ）
-  ・保留案件: お客様に契約を促す連絡ができているか
+  ・契約案件（完工前）: 工事日は確定しているか（リスケ・完工済みのボタンあり）／サービス品の進捗をお客様に連絡したか（サービス品ありの案件のみ）／助成金の進捗をお客様に連絡したか（助成金ありの案件のみ）
+  ・保留案件: お客様に契約を促す連絡ができているか（「契約になった」「失注になった」のボタンで経緯をNotionに残す）
 ボタンの返事は line-webhook/api/webhook.py の handle_followup_button が受けて Notion（商談案件一覧）を更新する:
   契約後確認＝確認済み／サービス品手配連絡日／保留フォロー連絡日。メニューの「アフターフォロー確認」でもいつでも見られる。
 今川さんには、誰が何件まだかの一覧を1通送る。営業マン以外（施工側・グループ）へは送らない。
@@ -95,16 +95,18 @@ def main() -> int:
         items = W.af_pending(name)
         if not items:
             continue
-        n_work = sum(1 for _, k in items if "工事連絡" in k)
-        n_svc = sum(1 for _, k in items if "サービス品" in k)
-        n_hold = sum(1 for _, k in items if "保留連絡" in k)
-        summary.append(f"・{name}：工事連絡{n_work}／サービス品{n_svc}／保留連絡{n_hold}（計{len(items)}件）")
+        n_work = sum(1 for _, k in items if "work" in k)
+        n_svc = sum(1 for _, k in items if "service" in k)
+        n_sub = sum(1 for _, k in items if "subsidy" in k)
+        n_hold = sum(1 for _, k in items if "hold" in k)
+        summary.append(f"・{name}：工事日{n_work}／サービス品{n_svc}／助成金{n_sub}／保留{n_hold}（計{len(items)}案件）")
         print(summary[-1])
         if a.dry_run:
             continue
-        head = (f"📞 おはようございます。{name}さんのアフターフォロー確認（{len(items)}件）\n"
-                f"契約案件：工事連絡の確定{n_work}件・サービス品の手配連絡{n_svc}件／保留案件：契約を促す連絡{n_hold}件\n"
-                "できているものはボタンを押してください。まだの案件は、明日の朝もう一度お知らせします。")
+        head = (f"📞 おはようございます。{name}さんのアフターフォロー確認（{len(items)}案件）\n"
+                f"契約案件：工事日の確定{n_work}件・サービス品の進捗連絡{n_svc}件・助成金の進捗連絡{n_sub}件／保留案件：契約を促す連絡{n_hold}件\n"
+                "できたものは「できた」のボタン、まだのものは「まだ」を押してください（まだの案件は、明日の朝もう一度お知らせします）。\n"
+                "工事日が変わったときは「工事日リスケ」、保留が契約・失注になったときはそのボタンを押してください。")
         try:
             W.line_push(u["line_user_id"], W.af_messages(name, items, head))
             sent.append(name)

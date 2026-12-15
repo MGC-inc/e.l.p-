@@ -132,7 +132,14 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
             if old != res and allowed:
                 props["結果"] = {"status": {"name": res}}
                 hist = prop_text(row, "結果履歴")
-                props["結果履歴"] = {"rich_text": rt((hist + "\n" if hist else "") + f"{day.isoformat()} {res}（商談報告グループ）")}
+                span = ""
+                if old == "保留":   # 保留から結果が出たときは、保留から何日かかったか（経緯）を残す
+                    try:
+                        d0 = dt.date.fromisoformat((((row["properties"].get("商談日時") or {}).get("date") or {}).get("start") or "")[:10])
+                        span = f"（保留から約{(day - d0).days}日）"
+                    except ValueError:
+                        pass
+                props["結果履歴"] = {"rich_text": rt((hist + "\n" if hist else "") + f"{day.isoformat()} {('保留→' + res) if old == '保留' else res}{span}（商談報告グループ）")}
                 line.append(f"結果 {old or '未設定'}→{res}")
             cur = (row["properties"].get("売上金額") or {}).get("number")
             if res == "契約" and amount and not cur:
@@ -187,6 +194,8 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
             props["ネック・保留理由"] = {"rich_text": rt(dl["summary"])}
         elif dl.get("summary"):
             props["備考"] = {"rich_text": rt(dl["summary"])}
+        if dl.get("subsidy") is True and res == "契約":   # 助成金ありの契約は、朝のアフターフォロー確認に助成金の進捗連絡が出る
+            props["助成金あり"] = {"checkbox": True}
         if dl.get("invalid") in ("片面", "ケツアリ"):   # 有効商談にならないアポ。備考に書くと「商談の質」「週次資料」が無効として数える
             memo = (props.get("備考") or {}).get("rich_text")
             base_memo = memo[0]["text"]["content"] if memo else ""
