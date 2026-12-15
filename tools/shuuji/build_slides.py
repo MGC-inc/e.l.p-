@@ -689,8 +689,48 @@ class _Null:
 
 def person(pdf, name, mem, res, pdca, cfg, n):
     """個人ページ。クローザー（管理メインの人を除く）は、アポ側とクロ側を1ページにまとめた版（closer_page.py）。"""
-    _person_page(_Null(), name, mem, res, pdca, cfg, n)   # 課題（weekly_issues.json）だけ集める
-    return _person_page(pdf, name, mem, res, pdca, cfg, n, closer_view=True)
+    return CP.page(pdf, sys.modules[__name__], name, mem, res, pdca, cfg, n)   # 課題（weekly_issues.json）もここで集める
+
+
+SHARE_ITEMS = [
+    ("① 掃除の人員不足は、早急に改善します", [
+        "経費・案件数・人員の関係で、同じ時間のアポは1人の掃除担当が回ることが多い状況です。",
+        "アポインターは、9時・10時…と時間をずらして取りましょう。",
+        "掃除は地域一斉の案内のため、時間が多少前後することも事前に伝えて了承をもらうと、キャンセル・リスケが減ります。伝え方ひとつで印象が変わります。",
+        "関東と東海を行き来するメンバーは、今週の予定を教えてください（その週のクローザーの人数を全体で共有したいため）。"]),
+    ("② MUSE × Googleカレンダー連携", [
+        "連携すると、自分の案件の後追い通知が届き、対応の漏れが減ります。ぜひ試してください。"]),
+    ("③ Safie（セーフィー）カメラ", [
+        "いまは関東だけにあります。首にかけてアポを回ると、お客様とのやりとりが撮影され、アポの質が分かります。",
+        "新しく入った方を中心に回して使い、スキル向上に活かしましょう。東海・関西にも1台ずつ導入予定です。"]),
+    ("④ 終礼で、先の案件を自分で確認する", [
+        "明日・2日後・今週の案件を各自で見て、自分の案件の進み具合を追う癖をつけましょう。",
+        "漏れなく対応できることも、営業マンとしてのスキルです。"]),
+    ("⑤ 関係者へのリスペクト", [
+        "人数が増え、ハウクリ業者・施工業者・他の代理店など、関わる人が増えています。協力してくださる業者様も誇りを持って仕事をしています。",
+        "相手の気持ちに立った、マメな連絡・報告・案件の依頼、動いてもらうことへの感謝は基本です。自分たちだけでできる仕事ではありません。",
+        "報告・連絡は、誰が見ても分かるように、敬意をもって行う習慣をつけましょう。"]),
+]
+
+
+def share_page(pdf, cfg, n):
+    """個人の結果の最後に付ける「今川からの共有事項」（2026-12-16 今川さん指示。各代理店のスライドにも入れる）。"""
+    fig = slide(pdf, "⑤ 今川からの共有事項", cfg["week"], n)
+    cols = [(0.03, [0, 1, 2]), (0.515, [3, 4])]
+    heights = {0: 0.40, 1: 0.12, 2: 0.17, 3: 0.17, 4: 0.30}
+    for x0, idxs in cols:
+        y = 0.85
+        for i in idxs:
+            title, lines = SHARE_ITEMS[i]
+            body = "\n".join(textwrap.fill("・" + t, 34, subsequent_indent="　") for t in lines)
+            nl = body.count("\n") + 1
+            h = 0.075 + nl * 0.0295
+            card(fig, x0, y - h, 0.455, h, BG)
+            fig.text(x0 + 0.012, y - 0.03, title, fontsize=13.5, fontweight="bold", color=NAVY, va="center")
+            fig.text(x0 + 0.012, y - 0.055, body, fontsize=10.5, color=INK, va="top", linespacing=1.4)
+            y -= h + 0.02
+    save(pdf, fig)
+    return n + 1
 
 
 def no_data_page(pdf, names, mem, pdca, cfg, n):
@@ -915,6 +955,7 @@ def build_deck(path, agency, members, mem, res, pdca, cfg):
             if m not in nodata:
                 n = person(pdf, m, mem, res, pdca, cfg, n)
         n = no_data_page(pdf, nodata, mem, pdca, cfg, n)
+        n = share_page(pdf, cfg, n)
         n = learnings(pdf, mem, pdca, cfg, n, agency)
         n = hitokoto_slides(pdf, n)
         n = send_guide(pdf, cfg, n)
@@ -925,6 +966,7 @@ def main(inp, out, strict=False):
     mem, res, cfg, pdca = B.load_all(inp, strict)
     cfg["budget_rows"] = BP.load(inp)   # 各自の予算の達成状況ページ用（budget_pages.py）
     cfg["hist"] = CP.load_hist(inp)   # 個人の先週までの実績（クローザーページの点線用）
+    cfg["extra"] = CP.load_extra(inp)   # 片面・ケツアリの商談／日報の反省点
     cfg["closer_rows"] = CR.load(inp)   # クローザーの自アポ・他アポ別の結果ページ用（closer_results.py）
     cfg["last_monday"] = datetime.date.fromisoformat(cfg["data_week_start"]) if cfg.get("data_week_start") else \
         datetime.date.today() - datetime.timedelta(days=datetime.date.today().weekday() + 7)

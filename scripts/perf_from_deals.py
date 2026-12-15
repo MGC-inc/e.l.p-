@@ -55,6 +55,14 @@ def desired(frm: dt.date) -> tuple[dict, list[str]]:
         def add(day, who, key, v=1.0):
             want[(day, who)][key] += v
 
+        memo_t = prop_text(p, "備考")
+        inv = "ケツアリ" if "ケツアリ" in memo_t else ("片面" if "片面" in memo_t else "")
+        if inv:   # 有効商談にならないアポ。クローザー側は「片面数／ケツアリ数」、アポインター側は「（アポ）」付きの列
+            add(d, closer, "片面数" if inv == "片面" else "ケツアリ数")
+            if appo and not same:
+                add(d, appo, "片面数（アポ）" if inv == "片面" else "ケツアリ数（アポ）")
+            elif appo:
+                add(d, closer, "片面数（アポ）" if inv == "片面" else "ケツアリ数（アポ）")
         base_res = "契約" if res in ("契約", "クーリングオフ", "審査落ち") else res
         if base_res in OWN:
             c_key, a_key = OWN[base_res]

@@ -187,6 +187,10 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
             props["ネック・保留理由"] = {"rich_text": rt(dl["summary"])}
         elif dl.get("summary"):
             props["備考"] = {"rich_text": rt(dl["summary"])}
+        if dl.get("invalid") in ("片面", "ケツアリ"):   # 有効商談にならないアポ。備考に書くと「商談の質」「週次資料」が無効として数える
+            memo = (props.get("備考") or {}).get("rich_text")
+            base_memo = memo[0]["text"]["content"] if memo else ""
+            props["備考"] = {"rich_text": rt(f"{dl['invalid']}。" + base_memo)}
         if res == "契約" and dl.get("work_date"):
             m2 = re.search(r"(\d{1,2})/(\d{1,2})", dl["work_date"])
             if m2:

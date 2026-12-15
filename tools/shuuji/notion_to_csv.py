@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import calendar
 import csv
+import re
 import datetime
 import json
 import os
@@ -448,8 +449,60 @@ def build_closer_deals(last_monday: datetime.date, members: dict[str, dict]) -> 
         title = "".join(t.get("plain_text", "") for t in d["properties"].get("お客様名", {}).get("title", []))
         out.append({"week_start": (day - datetime.timedelta(days=day.weekday())).isoformat(), "date": day.isoformat(),
                     "closer": closer, "own": "1" if prop_select(d, "アポインター") == closer else "0",
-                    "result": prop_status(d, "結果"), "customer": title})
+                    "result": prop_status(d, "結果"), "customer": title,
+                    "appointer": prop_select(d, "アポインター"), "reason": _rich_text_plain(d, "ネック・保留理由")[:120],
+                    "invalid": _invalid_kind(d)})
     return sorted(out, key=lambda r: (r["week_start"], r["closer"], r["date"]))
+
+
+def _invalid_kind(d: dict) -> str:
+    """有効商談にならないアポ＝片面・ケツアリ（備考に書かれている。商談DBの「商談の質」と同じ決まり）。"""
+    memo = _rich_text_plain(d, "備考")
+    return "ケツアリ" if "ケツアリ" in memo else ("片面" if "片面" in memo else "")
+
+
+def build_invalid_deals(last_monday: datetime.date) -> list[dict]:
+    """先週の、片面・ケツアリの商談を1件1行で（アポインターも見せるため、クローザーに関係なく全件）。"""
+    end = last_monday + datetime.timedelta(days=6)
+    deals = notion_query_all(DEAL_DB, {"and": [
+        {"property": "商談日時", "date": {"on_or_after": last_monday.isoformat()}},
+        {"property": "商談日時", "date": {"on_or_before": end.isoformat()}},
+    ]})
+    out = []
+    for d in deals:
+        kind = _invalid_kind(d)
+        if not kind:
+            continue
+        title = "".join(t.get("plain_text", "") for t in d["properties"].get("お客様名", {}).get("title", []))
+        out.append({"date": prop_date(d, "商談日時")[:10], "customer": title, "closer": prop_select(d, "クローザー"),
+                    "appointer": prop_select(d, "アポインター"), "kind": kind, "result": prop_status(d, "結果")})
+    return sorted(out, key=lambda r: r["date"])
+
+
+def build_reflect(members: dict[str, dict], last_monday: datetime.date) -> list[dict]:
+    """先週、本人がアポ報告グループの日報に書いた反省点を、1人1行（一言）で。LINEの発言から拾う。"""
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
+        import report_parse as RP
+        labels = {r["line_user_id"]: json.loads(r["customer_name"]).get("shop", "")
+                  for r in sb_get("deal_recordings?storage_path=eq.group_label&select=line_user_id,customer_name")}
+        since = (last_monday - datetime.timedelta(days=1)).isoformat() + "T00:00:00Z"
+        rows = sb_get(f"deal_recordings?storage_path=eq.group_message&received_at=gte.{since}&order=received_at.asc&select=customer_name&limit=5000")
+    except Exception as e:  # noqa: BLE001  取れなくても資料は作る
+        print(f"[reflect] LINEの反省文を取得できませんでした: {e}", file=sys.stderr)
+        return []
+    msgs = [json.loads(r["customer_name"]) for r in rows]
+    msgs = [m for m in msgs if labels.get(m.get("group")) == "アポ報告" and m.get("ts")
+            and last_monday <= RP.jst_date(m["ts"]) <= last_monday + datetime.timedelta(days=6)]
+    out = {}
+    for (name, day), v in sorted(RP.parse_apo_reports(msgs).items(), key=lambda kv: kv[0][1]):
+        text = (v.get("reflect") or "").strip()
+        if not text or str(name).startswith("?"):
+            continue
+        m = re.search(r"(?:反省点|改善点|悪かった点|課題|反省|改善)[^\n]{0,4}\n?\s*[・\-●◯○]?\s*([^\n]{6,90})", text)
+        if m and name in members and not re.match(r"^(を|が|に|で|なので|それ|これ|と)", m.group(1).strip()):
+            out[name] = {"name": name, "date": day.isoformat(), "text": m.group(1).strip(" ・-●。")}
+    return list(out.values())
 
 
 BUDGET_STATUS_COLS = ["name", "role", "budget", "sales", "price", "deal_rate", "weeks_left", "month_end"]
@@ -702,7 +755,10 @@ def main(out_dir: str) -> None:
               ["agency", "visits", "appo", "meet", "win", "sales"])
     write_csv(os.path.join(out_dir, "weekly_sales.csv"), weekly_sales, ["kind", "key", "week_start", "sales", "days"])
     write_csv(os.path.join(out_dir, "closer_deals.csv"), closer_deals,
-              ["week_start", "date", "closer", "own", "result", "customer"])
+              ["week_start", "date", "closer", "own", "result", "customer", "appointer", "reason", "invalid"])
+    write_csv(os.path.join(out_dir, "invalid_deals.csv"), build_invalid_deals(last_monday),
+              ["date", "customer", "closer", "appointer", "kind", "result"])
+    write_csv(os.path.join(out_dir, "reflect.csv"), build_reflect(members, last_monday), ["name", "date", "text"])
     write_csv(os.path.join(out_dir, "budget_status.csv"), budget_status, BUDGET_STATUS_COLS)
     write_csv(os.path.join(out_dir, "pdca.csv"),
               [{"name": name, **data} for name, data in pdca.items()],
