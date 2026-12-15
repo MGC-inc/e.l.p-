@@ -89,10 +89,15 @@ def assignments(limit: int = 60) -> list[dict]:
 
 
 def find(day: dt.date) -> dict | None:
+    """その日の有効な担当（辞退された担当は除く）。"""
     for a in assignments():
-        if a.get("date") == day.isoformat():
+        if a.get("date") == day.isoformat() and a["_row"].get("status") != "safie_declined":
             return a
     return None
+
+
+def declined_names(day: dt.date) -> set[str]:
+    return {a.get("name") for a in assignments() if a.get("date") == day.isoformat() and a["_row"].get("status") == "safie_declined"}
 
 
 def activity_scores(names: list[str], today: dt.date) -> dict[str, float]:
@@ -111,7 +116,7 @@ def activity_scores(names: list[str], today: dt.date) -> dict[str, float]:
 
 
 def pick(day: dt.date, users: dict[str, str]) -> tuple[str, dict]:
-    pool = [n for n in KANTO_APPOINTERS if n in users]
+    pool = [n for n in KANTO_APPOINTERS if n in users and n not in declined_names(day)] or [n for n in KANTO_APPOINTERS if n in users]
     scores = activity_scores(pool, day)
     ranked = sorted(pool, key=lambda n: (scores[n], random.random()))
     low = ranked[:max(1, (len(ranked) + 1) // 2)]
@@ -139,6 +144,15 @@ def update(a: dict, **kw) -> None:
 
 def qr(pairs: list[tuple[str, str]]) -> dict:
     return {"items": [{"type": "action", "action": {"type": "message", "label": l, "text": t}} for l, t in pairs]}
+
+
+def NIGHT_CHOICES(rid) -> list[tuple[str, str]]:
+    return [("承知しました！", f"safie 夜承知 {rid}"), ("待ってました！", f"safie 夜待ってた {rid}"),
+            ("任せてください！", f"safie 夜任せて {rid}"), ("明日はできません。", f"safie 夜不可 {rid}")]
+
+
+def MORNING_CHOICES(rid) -> list[tuple[str, str]]:
+    return [("準備OK！", f"safie 朝OK {rid}"), ("準備してない", f"safie 朝未準備 {rid}"), ("使えない", f"safie 朝使えない {rid}")]
 
 
 def md(d: dt.date) -> str:
@@ -169,15 +183,15 @@ def main() -> int:
         cur = find(today) or create(today, users, a.dry_run)
         name, rid = cur["name"], cur["_row"]["id"]
         print(f"{today} の担当: {name}")
-        if not cur.get("announced") and not cur.get("morning_sent"):   # 前の晩の告知がなかったとき（初日など）は、朝に本人へ知らせる
+        if not cur.get("morning_sent"):   # 朝は毎日、本人に「準備OK／準備してない／使えない」を選んでもらう
             send(users[name], [{"type": "text", "text": (
                 f"🎥 おはようございます。今日（{md(today)}）はSafie（ウェアラブルカメラ）の担当です。\n"
-                "首にかけてアポを回り、お客様とのやりとりを撮影してください。使う前に、充電と取り付けを確認してください。\n"
-                "稼働の最後に「使えたか」を聞きます。"), "quickReply": qr([("準備できた", f"safie 準備OK {rid}"), ("準備できない", f"safie 準備NG {rid}")])}])
+                "首にかけてアポを回り、お客様とのやりとりを撮影してください。出発前に、充電と取り付けを確認して、下から選んでください。\n"
+                "稼働の最後に「使えたか」を聞きます。"), "quickReply": qr(MORNING_CHOICES(rid))}])
             if not a.dry_run:
                 update(cur, morning_sent=True)
         if admin:
-            send(admin, [{"type": "text", "text": f"📷 今日のカメラは {name} さんです。"}])
+            send(admin, [{"type": "text", "text": f"📷 今日のカメラは {name} さんです" + (f"（{'・'.join(sorted(dn))}さんの辞退で交代）。" if (dn := declined_names(today)) else "。")}])
         return 0
 
     # evening
@@ -194,8 +208,8 @@ def main() -> int:
         rid = nxt["_row"]["id"]
         send(users[nxt["name"]], [{"type": "text", "text": (
             f"🎥 明日（{md(nd)}）はSafie（ウェアラブルカメラ）の担当です。\n"
-            "今夜のうちに、①充電する ②持ち物に入れる（忘れ物防止）を済ませてください。明日の朝も、ここでお知らせします。\n"
-            "準備ができたら、下のボタンを押してください。"), "quickReply": qr([("準備できた", f"safie 準備OK {rid}"), ("準備できない", f"safie 準備NG {rid}")])}])
+            "今夜のうちに、①充電する ②持ち物に入れる（忘れ物防止）を済ませてください。明日の朝にも、ここで準備の確認をします。\n"
+            "下から選んでください（できない場合は「明日はできません。」を押すと、別の人に替えます）。"), "quickReply": qr(NIGHT_CHOICES(rid))}])
         if not a.dry_run:
             update(nxt, announced=True)
     print(f"明日（{nd}）の担当: {nxt['name']}")

@@ -3150,12 +3150,18 @@ def _safie_reason_buttons(phase: str, row_id) -> dict:
     return {"items": [{"type": "action", "action": {"type": "message", "label": r, "text": f"{SAFIE_PREFIX}理由 {phase} {r} {row_id}"}} for r in SAFIE_REASONS]}
 
 
+_SAFIE_NIGHT = {"夜承知": "承知しました！", "夜待ってた": "待ってました！", "夜任せて": "任せてください！", "夜不可": "明日はできません。"}
+_SAFIE_NIGHT_REPLY = {"夜承知": "ありがとうございます！明日の朝は、Safieを持って出られるよう、今夜のうちに充電と持ち物の準備をお願いします。",
+                      "夜待ってた": "その意気です！今夜のうちに充電と持ち物の準備をして、明日はSafieを首にかけてアポを回ってください。",
+                      "夜任せて": "頼もしいです！充電と持ち物の準備をお願いします。明日の朝も、ここでお知らせします。"}
+
+
 def handle_safie_button(event: dict, closer: dict) -> bool:
     text = event["message"]["text"].strip()
     if not text.startswith(SAFIE_PREFIX):
         return False
     reply, uid = event["replyToken"], event["source"]["userId"]
-    m = re.match(r"^safie\s+(準備OK|準備NG|使えた|使えなかった)\s+(\d+)$", text)
+    m = re.match(r"^safie\s+(夜承知|夜待ってた|夜任せて|夜不可|朝OK|朝未準備|朝使えない|使えた|使えなかった)\s+(\d+)$", text)
     m2 = re.match(r"^safie\s+理由\s+(prep|use)\s+(\S+)\s+(\d+)$", text)
     if not m and not m2:
         line_reply(reply, [{"type": "text", "text": "ボタンの内容が読み取れませんでした。"}])
@@ -3168,14 +3174,27 @@ def handle_safie_button(event: dict, closer: dict) -> bool:
     now = datetime.now(JST).isoformat(timespec="minutes")
     if m:
         act, rid = m.group(1), m.group(2)
-        if act == "準備OK":
+        if act in _SAFIE_NIGHT_REPLY:    # 前の晩の告知への返事
+            d.update({"ack": _SAFIE_NIGHT[act], "ack_at": now})
+            safie_save(row, d)
+            line_reply(reply, [{"type": "text", "text": _SAFIE_NIGHT_REPLY[act]}])
+        elif act == "夜不可":
+            d.update({"ack": _SAFIE_NIGHT[act], "ack_at": now, "declined": True})
+            safie_save(row, d)
+            flow_start(uid, "safiecomment", "decline", {"id": rid})
+            line_reply(reply, [{"type": "text", "text": "了解しました。できない理由を一言で教えてください（別の人に担当を替えます）。"}])
+        elif act == "朝OK":
             d.update({"prep": "ok", "prep_at": now})
             safie_save(row, d)
-            line_reply(reply, [{"type": "text", "text": "✅ 準備OKで記録しました。明日（当日）はSafieを首にかけて、アポを回ってください！"}])
-        elif act == "準備NG":
+            line_reply(reply, [{"type": "text", "text": "✅ 準備OKで記録しました。Safieを首にかけて、アポを回ってください！稼働の最後に「使えたか」を聞きます。"}])
+        elif act == "朝未準備":
             d.update({"prep": "ng", "prep_at": now})
             safie_save(row, d)
-            line_reply(reply, [{"type": "text", "text": "準備できない理由を選んでください。", "quickReply": _safie_reason_buttons("prep", rid)}])
+            line_reply(reply, [{"type": "text", "text": "準備ができていないのですね。出発前に、①充電 ②取り付けの確認をしてください。使えない場合は、あらためて「使えない」を押してください。"}])
+        elif act == "朝使えない":
+            d.update({"used": "no", "used_at": now, "unavailable_in_morning": True})
+            safie_save(row, d)
+            line_reply(reply, [{"type": "text", "text": "使えない理由を選んでください。", "quickReply": _safie_reason_buttons("use", rid)}])
         elif act == "使えた":
             d.update({"used": "yes", "used_at": now})
             safie_save(row, d)
@@ -3195,7 +3214,7 @@ def handle_safie_button(event: dict, closer: dict) -> bool:
         flow_start(uid, "safiecomment", phase, {"id": rid})
         line_reply(reply, [{"type": "text", "text": "理由をコメントで教えてください（例: 機器の不具合、雨で中止 など）。"}])
     else:
-        line_reply(reply, [{"type": "text", "text": f"「{reason}」で記録しました。" + ("次の担当日に向けて、前日までに準備しましょう。" if phase == "use" else "今夜のうちに、できる準備を進めてください。")}])
+        line_reply(reply, [{"type": "text", "text": f"「{reason}」で記録しました。次の担当日は、前日の夜に準備しておきましょう。"}])
     return True
 
 
@@ -3209,12 +3228,21 @@ def handle_safie_comment(event: dict, closer: dict) -> bool:
         return True
     fd = flow_data(row)
     srow = safie_row(str(fd.get("id")))
+    comment = event["message"]["text"].strip()[:300]
+    phase = row.get("result")
+    msg = "コメントを記録しました。ありがとうございます。"
     if srow:
         d = safie_data(srow)
-        d[f"{row.get('result')}_comment"] = event["message"]["text"].strip()[:300]
+        d[f"{phase}_comment"] = comment
         safie_save(srow, d)
+        if phase == "decline":   # 担当をできない → 担当から外して、朝までに別の人に替える（scripts/safie_assign.py）。今川さんにも知らせる
+            sb("PATCH", f"deal_recordings?id=eq.{srow['id']}", {"status": "safie_declined"})
+            admin = sb("GET", f"closer_line_users?closer_name=eq.{urllib.parse.quote(ADMIN_NAME)}&select=line_user_id") or []
+            if admin:
+                line_push(admin[0]["line_user_id"], [{"type": "text", "text": f"📷 {d.get('name')}さんが、{md(d.get('date', ''))}のカメラ担当をできません（理由：{comment}）。朝までに別の人に替えます。"}])
+            msg = "了解しました。別の人に担当を替えます。理由もありがとうございます。"
     flow_update(row, status="safiecomment_done")
-    line_reply(reply, [{"type": "text", "text": "コメントを記録しました。ありがとうございます。"}])
+    line_reply(reply, [{"type": "text", "text": msg}])
     return True
 
 
