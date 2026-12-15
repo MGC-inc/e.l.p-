@@ -15,6 +15,7 @@ name: routines
 #   10 14 * * *      23:10        施工案件の更新まとめ（construction_digest.py）
 #   15 14 * * *      23:15        施工案件の見落としチェック（construction_watch.py）
 #   47 23 * * *      08:47        契約後の確認連絡の催促（post_contract_check.py）
+#   00 23 * * *      08:00        契約・保留のアフターフォロー確認の配信（followup_check.py）
 #   07 01 * * 4      木 10:07     アポ録音の送信を促す（apo_recording_prompt.py）
 #   00 12 * * *      21:00        録音分析（アポ＋商談。deal_batch.py）…Gemini
 #   00 00 * * *      09:00        クーリングオフ検知（notion_watch.py cooling_off）
@@ -26,7 +27,7 @@ on:
       job:
         description: "実行する処理"
         type: choice
-        options: [report_digest, deal_batch, cooling_off, hold_transition, flush_deferred, kpi_actuals_sync, homework_eve, homework_check, construction_digest, construction_watch, post_contract_check, apo_recording_prompt]
+        options: [report_digest, deal_batch, cooling_off, hold_transition, flush_deferred, kpi_actuals_sync, homework_eve, homework_check, construction_digest, construction_watch, post_contract_check, followup_check, apo_recording_prompt]
         default: post_contract_check
   schedule:
     - cron: "7 21 * * *"
@@ -36,6 +37,7 @@ on:
     - cron: "10 14 * * *"
     - cron: "15 14 * * *"
     - cron: "47 23 * * *"
+    - cron: "0 23 * * *"
     - cron: "7 1 * * 4"
 
 jobs:
@@ -45,6 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - run: pip install -q jpholiday
       - name: 処理を決める
         id: pick
         env:
@@ -59,6 +62,7 @@ jobs:
             "10 14 * * *"|construction_digest)      CMD="scripts/construction_digest.py" ;;
             "15 14 * * *"|construction_watch)       CMD="scripts/construction_watch.py" ;;
             "47 23 * * *"|post_contract_check)      CMD="scripts/post_contract_check.py" ;;
+            "0 23 * * *"|followup_check)            CMD="scripts/followup_check.py" ;;
             "7 1 * * 4"|apo_recording_prompt)       CMD="scripts/apo_recording_prompt.py" ;;
             "0 12 * * *"|deal_batch)                CMD="scripts/deal_batch.py" ;;
             "0 0 * * *"|cooling_off)                CMD="scripts/notion_watch.py cooling_off" ;;

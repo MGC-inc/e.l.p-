@@ -4,9 +4,9 @@
 
 - 全員向け（デフォルト・アポインター）: 3×2の6ボタン（2026-11-19〜）
     今月の進み具合／困ったメモ／困ったメモを見返す／最近の有力な共有／自分の振り返り／ベスト録音
-- クローザー用: 3×2の6ボタン
-    今月の進み具合／困ったメモ／困ったメモを見返す／
-    全員の商談のうまくいったトーク／契約後の案件確認／クローザーMT
+- クローザー用: 4×2の8ボタン（2026-12-16〜）
+    今月の進み具合／困ったメモ／困ったメモを見返す／全員の商談のうまくいったトーク／
+    契約後の案件確認／アフターフォロー確認／入金確認／クローザーMT
 
 タップされたテキストはline-webhook/api/webhook.py側が処理する（文言はwebhook.pyの
 KPI_MONTH_TEXT・TROUBLE_*・TALK_TEXT・SHARE_TEXT・POST_CONTRACT_TEXT・ANALYSIS_BUTTON_TEXTと完全一致させること）。役割ごとの出し分けは、Supabase
@@ -65,10 +65,12 @@ SHARE = ("最近の\n有力な共有", "最近の有力な共有")
 POST_CONTRACT = ("契約後の\n案件確認", "契約後の案件確認")
 ANALYSIS = ("自分の\n商談分析結果", "直近の商談分析結果を見る")   # 2026-11-19 クローザーMTに入れ替え（文言はwebhook側に残してあり、送られても動く）
 CLOSER_MT = ("クローザー\nMT", "クローザーMT")
+FOLLOW = ("アフター\nフォロー確認", "アフターフォロー確認")   # 2026-12-16 契約・保留案件のフォロー状況（工事連絡・サービス品・保留への連絡）
+PAYMENT = ("入金確認", "入金確認")                      # 2026-12-16 自分の案件のうち入金がまだのもの（経理の確認日つき）
 SELF_REVIEW = ("自分の\n振り返り", "自分の振り返り")
 BEST_REC = ("ベスト\n録音", "ベスト録音")
 DEFAULT_CELLS = [MONTH, TROUBLE, TROUBLE_REVIEW, SHARE, SELF_REVIEW, BEST_REC]     # 3列×2行（2026-11-19 から）
-CLOSER_CELLS = [MONTH, TROUBLE, TROUBLE_REVIEW, TALK, POST_CONTRACT, CLOSER_MT]   # 3列×2行
+CLOSER_CELLS = [MONTH, TROUBLE, TROUBLE_REVIEW, TALK, POST_CONTRACT, FOLLOW, PAYMENT, CLOSER_MT]   # 4列×2行（2026-12-16から。入金確認・アフターフォロー確認を追加）
 
 DEFAULT_MENU_NAME = "営業分析BOT アポインター用"
 CLOSER_MENU_NAME = "営業分析BOT クローザー用"
@@ -266,7 +268,7 @@ def make_default_image() -> None:
 
 
 def make_closer_image() -> None:
-    make_grid_image(3, CLOSER_CELLS, CLOSER_IMG_PATH)
+    make_grid_image(4, CLOSER_CELLS, CLOSER_IMG_PATH)
 
 
 def grid_areas(cols: int, cells: list) -> list:
@@ -332,7 +334,7 @@ def main():
         print(f"deleted old richmenu {rm['richMenuId']}")
 
     default_id = register_menu(token, DEFAULT_MENU_NAME, "メニュー", grid_areas(3, DEFAULT_CELLS), DEFAULT_IMG_PATH)
-    closer_id = register_menu(token, CLOSER_MENU_NAME, "メニュー", grid_areas(3, CLOSER_CELLS), CLOSER_IMG_PATH)
+    closer_id = register_menu(token, CLOSER_MENU_NAME, "メニュー", grid_areas(4, CLOSER_CELLS), CLOSER_IMG_PATH)
 
     api(token, "POST", f"user/all/richmenu/{default_id}")
     print("set as default richmenu ✅ (全員)")

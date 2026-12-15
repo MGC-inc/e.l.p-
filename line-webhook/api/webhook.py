@@ -1422,6 +1422,8 @@ TROUBLE_REVIEW_TEXT = "困ったメモを見返す"
 TALK_TEXT = "全員の商談のうまくいったトーク"
 SHARE_TEXT = "最近の有力な共有"
 POST_CONTRACT_TEXT = "契約後の案件確認"
+FOLLOW_MENU_TEXT = "アフターフォロー確認"   # クローザーのメニュー（2026-12-16）。定義は下の「アフターフォロー確認・入金確認」の節
+PAY_MENU_TEXT = "入金確認"
 CLOSER_MT_TEXT = "クローザーMT"         # クローザーのメニュー。自分の振り返り・課題を、直近2週間ぶん見返す（2026-11-19 今川さん指示）
 SELF_REVIEW_TEXT = "自分の振り返り"     # アポインターのメニュー。同上
 REVIEW_RAW_PREFIX = "振り返り原文 "      # 「原文を見る」ボタン（振り返り原文 2026-11-18）
@@ -1430,7 +1432,7 @@ AP_VIEW_TEXT = "今週のアクションプランを見る"   # 月次カード�
 HW_TRIGGER_OLD = "宿題を登録する"   # 旧ボタン（送信済みのメッセージに残っている）も受け付ける
 MENU_TEXTS = {GOAL_BUTTON_TEXT, KPI_BUTTON_TEXT, ANALYSIS_BUTTON_TEXT, STATUS_DEFINITION_TEXT, DECLARE_TEXT,
               KPI_MONTH_TEXT, TARGET_TRIGGER, TROUBLE_TRIGGER, TROUBLE_REVIEW_TEXT, TALK_TEXT, SHARE_TEXT,
-              POST_CONTRACT_TEXT, CLOSER_MT_TEXT, SELF_REVIEW_TEXT, HW_TRIGGER, AP_VIEW_TEXT}
+              POST_CONTRACT_TEXT, CLOSER_MT_TEXT, SELF_REVIEW_TEXT, HW_TRIGGER, AP_VIEW_TEXT, FOLLOW_MENU_TEXT, PAY_MENU_TEXT}
 FLOW_EXPIRE_MINUTES = 60
 # 宣言の登録は、途中で手が止まっても続きから再開できるよう長めにする（2026-11-05 今川さん指示）
 FLOW_EXPIRE_MINUTES_BY_KIND = {"homework": 12 * 60, "postcheck": 3 * 60}
@@ -1443,7 +1445,7 @@ COOLING_OFF_DAYS = 8
 def cancel_flows(line_user_id: str, keep: tuple = ()) -> None:
     """メニューが押されたら、途中だった質問（フィードバック・目標・困ったメモ。宣言は残す）は閉じる。
     keepに入れた種類は閉じない（宣言は、ほかのボタンを押しても消さず、あとから続きから再開できる）。"""
-    kinds = ",".join(k for k in ("feedback", "target", "homework", "trouble", "postcheck") if k not in keep)
+    kinds = ",".join(k for k in ("feedback", "target", "homework", "trouble", "postcheck", "payment") if k not in keep)
     if kinds:
         sb("PATCH", f"deal_recordings?line_user_id=eq.{line_user_id}&storage_path=in.({kinds})"
                     "&status=like.awaiting*", {"status": "flow_cancelled"})
@@ -2714,6 +2716,282 @@ def handle_postcheck_date(event: dict, closer: dict) -> bool:
     return True
 
 
+# ---------- アフターフォロー確認・入金確認（2026-12-16 今川さん指示） ----------
+# 【アフターフォロー】契約案件は「工事連絡の確定」「サービス品の手配連絡（ある場合）」、保留案件は「契約を促す連絡」を、
+#   毎朝 scripts/followup_check.py がクローザーへ配信して確認する。できていない案件は翌朝もう一度催促し、できた案件はボタンで記録して催促をやめる。
+#   ボタンの文言: 「アフター確認 工事連絡|サービス品|保留連絡 <ページID>」。メニューの「アフターフォロー確認」でも、いつでも一覧を見られる。
+# 【入金確認】メニューの「入金確認」で、自分の契約案件のうち先月分から入金がまだのものだけを出す。経理が入金を確認できている最終日
+#   （入金確認済の最新の入金日）を添え、それ以降の入金は「まだ分かっていない」ことが分かるようにする。
+#   お客様から入金の連絡があった案件は、ボタンで「入金予定日」または「入金済みと連絡あり」を記録（経理も見られる）。
+#   ボタンの文言: 「入金連絡 予定|済み <ページID>」。予定のときは続けて日付を聞く。
+FOLLOW_TEXT = "アフターフォロー確認"
+PAY_TEXT = "入金確認"
+AF_PREFIX = "アフター確認 "
+PAY_PREFIX = "入金連絡 "
+AF_KINDS = {"工事連絡": "work", "サービス品": "service", "保留連絡": "hold"}
+AF_LOOKBACK_DAYS = 60
+
+
+def af_pending(name: str) -> list[tuple[dict, list[str]]]:
+    """この人の案件のうち、アフターフォローがまだのもの。[(案件, [種類...])]（scripts/followup_check.py と同じ決まり）"""
+    since = (datetime.now(JST).date() - timedelta(days=AF_LOOKBACK_DAYS)).isoformat()
+    out = []
+    for result in ("契約", "保留"):
+        cur = None
+        while True:
+            body = {"filter": {"and": [{"property": "クローザー", "select": {"equals": name}},
+                                       {"property": "結果", "status": {"equals": result}},
+                                       {"property": "商談日時", "date": {"on_or_after": since}}]},
+                    "page_size": 100, **({"start_cursor": cur} if cur else {})}
+            d = notion_call("POST", f"databases/{DEAL_DATABASE_ID}/query", body)
+            for p in d["results"]:
+                kinds = []
+                if result == "契約":
+                    if p["properties"]["完工確認済み"]["checkbox"]:
+                        continue
+                    if plain(p, "契約後確認") != "確認済み":
+                        kinds.append("工事連絡")
+                    if p["properties"]["サービス品の有無"]["checkbox"] and not plain(p, "サービス品手配連絡日") \
+                            and plain(p, "サービス品の発注状況") != "発注済":
+                        kinds.append("サービス品")
+                elif not plain(p, "保留フォロー連絡日"):
+                    kinds.append("保留連絡")
+                if kinds:
+                    out.append((p, kinds))
+            if not d.get("has_more") or len(out) >= 200:
+                break
+            cur = d["next_cursor"]
+    return sorted(out, key=lambda x: (plain(x[0], "結果") != "契約", plain(x[0], "商談日時")[:10]))
+
+
+AF_BTN = {"工事連絡": "工事連絡 確定した", "サービス品": "サービス品 連絡した", "保留連絡": "保留 契約を促す連絡した"}
+
+
+def af_bubble(p: dict, kinds: list[str]) -> dict:
+    res = plain(p, "結果")
+    amount = plain(p, "売上金額")
+    sub = (f"{md(deal_signed_iso(p))}契約" + (f"｜{float(amount) / 10000:g}万円" if amount else "")) if res == "契約" else f"{md(plain(p, '商談日時'))}商談（保留）"
+    asks = {"工事連絡": "工事連絡は確定しましたか？", "サービス品": "サービス品の手配は連絡済みですか？", "保留連絡": "契約を促す連絡はできていますか？"}
+    contents = [{"type": "text", "text": plain(p, "お客様名"), "weight": "bold", "size": "md", "wrap": True},
+                {"type": "text", "text": sub, "size": "xs", "color": "#888888"}]
+    contents += [{"type": "text", "text": "・" + asks[k], "size": "sm", "wrap": True, "margin": "sm"} for k in kinds]
+    footer = [{"type": "button", "style": "primary", "height": "sm", "color": "#1F3A5F" if k != "保留連絡" else "#C0392B",
+               "action": {"type": "message", "label": AF_BTN[k][:20], "text": f"{AF_PREFIX}{k} {p['id']}"}} for k in kinds]
+    return {"type": "bubble", "size": "kilo", "body": {"type": "box", "layout": "vertical", "spacing": "xs", "contents": contents},
+            "footer": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": footer}}
+
+
+def af_messages(name: str, items: list, head: str) -> list:
+    """案件ごとのカード（横にスワイプ。1通に最大10件）。10件を超える分は続きの通に分ける（最大3通）。"""
+    msgs = [{"type": "text", "text": head}]
+    for i in range(0, min(len(items), 30), 10):
+        chunk = items[i:i + 10]
+        msgs.append({"type": "flex", "altText": f"アフターフォロー確認（{len(chunk)}件）",
+                     "contents": {"type": "carousel", "contents": [af_bubble(p, k) for p, k in chunk]}})
+    return msgs[:5]
+
+
+def handle_followup_list(event: dict, closer: dict) -> None:
+    if closer.get("role") != "closer":
+        line_reply(event["replyToken"], [{"type": "text", "text": "この機能はクローザー限定です。"}])
+        return
+    name = closer.get("closer_name") or ""
+    items = af_pending(name)
+    if not items:
+        line_reply(event["replyToken"], [{"type": "text", "text": "✅ アフターフォローが必要な案件はありません。すべて対応済みです。"}])
+        return
+    n_c = sum(1 for p, _ in items if plain(p, "結果") == "契約")
+    line_reply(event["replyToken"], af_messages(name, items, (
+        f"📞 {name}さんのアフターフォロー確認（{len(items)}件）\n契約{n_c}件・保留{len(items) - n_c}件。"
+        "できているものはボタンを押してください（押すと、翌日から催促されません）。")))
+
+
+def handle_followup_button(event: dict, closer: dict) -> bool:
+    text = event["message"]["text"].strip()
+    if not text.startswith(AF_PREFIX):
+        return False
+    m = re.match(r"^アフター確認\s+(\S+)\s+([0-9a-fA-F-]{32,36})$", text)
+    reply, uid = event["replyToken"], event["source"]["userId"]
+    if not m or m.group(1) not in AF_KINDS:
+        line_reply(reply, [{"type": "text", "text": "ボタンの内容が読み取れませんでした。メニューの『アフターフォロー確認』から押してください。"}])
+        return True
+    kind, page_id = m.group(1), m.group(2)
+    try:
+        p = notion_call("GET", f"pages/{page_id}")
+    except Exception:
+        line_reply(reply, [{"type": "text", "text": "案件が見つかりませんでした。メニューの『アフターフォロー確認』から押してください。"}])
+        return True
+    name = plain(p, "お客様名")
+    if plain(p, "クローザー") != (closer.get("closer_name") or ""):
+        line_reply(reply, [{"type": "text", "text": f"{name}は、あなたの案件ではありません。"}])
+        return True
+    today = datetime.now(JST).date().isoformat()
+    if kind == "工事連絡":
+        notion_call("PATCH", f"pages/{p['id']}", {"properties": {"契約後確認": {"select": {"name": "確認済み"}}, "契約後確認日": {"date": {"start": today}}}})
+        pc_record_event(uid, "確定", p, closer.get("closer_name") or "", pc_construction(p["id"]))
+        msg = f"✅ {name}の工事連絡は確定として記録しました。"
+    elif kind == "サービス品":
+        notion_call("PATCH", f"pages/{p['id']}", {"properties": {"サービス品手配連絡日": {"date": {"start": today}}}})
+        msg = f"✅ {name}のサービス品の手配は連絡済みとして記録しました。"
+    else:
+        notion_call("PATCH", f"pages/{p['id']}", {"properties": {"保留フォロー連絡日": {"date": {"start": today}}}})
+        msg = f"✅ {name}は、契約を促す連絡をした（{md(today)}）として記録しました。結果が出たら、商談報告で教えてください。"
+    line_reply(reply, [{"type": "text", "text": msg + "\n明日からの催促は、この項目についてはありません。"}])
+    return True
+
+
+def pay_unconfirmed(name: str) -> list[dict]:
+    """この人の契約案件のうち、先月の1日以降で、経理が入金を確認できていないもの。"""
+    t = datetime.now(JST).date()
+    first = (t.replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
+    rows, cur = [], None
+    while True:
+        body = {"filter": {"and": [
+            {"property": "クローザー", "select": {"equals": name}}, {"property": "結果", "status": {"equals": "契約"}},
+            {"or": [{"property": "契約日", "date": {"on_or_after": first}}, {"property": "商談日時", "date": {"on_or_after": first}}]},
+            {"property": "入金状況", "select": {"does_not_equal": "入金確認済"}}]},
+            "page_size": 100, **({"start_cursor": cur} if cur else {})}
+        d = notion_call("POST", f"databases/{DEAL_DATABASE_ID}/query", body)
+        rows += d["results"]
+        if not d.get("has_more") or len(rows) >= 200:
+            break
+        cur = d["next_cursor"]
+    rows = [p for p in rows if plain(p, "入金状況") != "入金不能"]
+    return sorted(rows, key=deal_signed_iso)
+
+
+def accounting_confirmed_until() -> str:
+    """経理が入金を確認できている最終日（入金確認済の案件の、いちばん新しい入金日）。"""
+    d = notion_call("POST", f"databases/{DEAL_DATABASE_ID}/query", {"filter": {"and": [
+        {"property": "入金状況", "select": {"equals": "入金確認済"}}, {"property": "入金日", "date": {"is_not_empty": True}}]},
+        "sorts": [{"property": "入金日", "direction": "descending"}], "page_size": 1})["results"]
+    return plain(d[0], "入金日")[:10] if d else ""
+
+
+def pay_line(p: dict, today: str) -> str:
+    amount = plain(p, "売上金額")
+    money = f"{float(amount) / 10000:g}万円" if amount else "金額未入力"
+    pm = plain(p, "支払方法")
+    built = plain(p, "完工日")[:10]
+    work = "完工済" if p["properties"]["完工確認済み"]["checkbox"] else ("完工待ち" if not built else f"完工予定{md(built)}")
+    contact = plain(p, "入金連絡")
+    note = ""
+    if contact == "入金済みの連絡あり":
+        note = f"\n  📣 お客様から「入金済み」と連絡あり（{md(plain(p, '入金連絡の記録日'))}記録）→ 経理の確認待ち"
+    elif contact == "入金予定の連絡あり":
+        due = plain(p, "入金予定日（お客様連絡）")[:10]
+        late = "　⚠入金予定日を過ぎています。お客様に確認を" if due and due < today else ""
+        note = f"\n  📣 お客様から「{md(due)}に入金予定」と連絡あり（{md(plain(p, '入金連絡の記録日'))}記録）{late}"
+    return f"・{plain(p, 'お客様名')}｜{md(deal_signed_iso(p))}契約｜{money}｜{pm or '支払方法未入力'}｜{work}{note}"
+
+
+def pay_bubble(p: dict) -> dict:
+    amount = plain(p, "売上金額")
+    sub = f"{md(deal_signed_iso(p))}契約" + (f"｜{float(amount) / 10000:g}万円" if amount else "")
+    return {"type": "bubble", "size": "kilo",
+            "body": {"type": "box", "layout": "vertical", "spacing": "xs", "contents": [
+                {"type": "text", "text": plain(p, "お客様名"), "weight": "bold", "size": "md", "wrap": True},
+                {"type": "text", "text": sub, "size": "xs", "color": "#888888"},
+                {"type": "text", "text": "お客様から入金の連絡があったら押してください", "size": "xs", "wrap": True, "margin": "sm"}]},
+            "footer": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": [
+                {"type": "button", "style": "primary", "height": "sm", "color": "#1F3A5F",
+                 "action": {"type": "message", "label": "入金予定日の連絡あり", "text": f"{PAY_PREFIX}予定 {p['id']}"}},
+                {"type": "button", "style": "primary", "height": "sm", "color": "#2E8B57",
+                 "action": {"type": "message", "label": "入金済みと連絡あり", "text": f"{PAY_PREFIX}済み {p['id']}"}}]}}
+
+
+def handle_payment_list(event: dict, closer: dict) -> None:
+    if closer.get("role") != "closer":
+        line_reply(event["replyToken"], [{"type": "text", "text": "この機能はクローザー限定です。"}])
+        return
+    name = closer.get("closer_name") or ""
+    today = datetime.now(JST).date().isoformat()
+    rows = pay_unconfirmed(name)
+    until = accounting_confirmed_until()
+    head = f"💴 {name}さんの入金確認（先月分から、入金がまだ確認できていない契約案件 {len(rows)}件）"
+    head += (f"\n🧾 経理が入金を確認できているのは {md(until)} までです。それ以降の入金は、まだ分かっていません。" if until
+             else "\n🧾 経理の入金確認日がまだ記録されていません。")
+    if not rows:
+        line_reply(event["replyToken"], [{"type": "text", "text": head + "\n\n✅ 入金待ちの案件はありません。"}])
+        return
+    text = head + "\n\n" + "\n".join(pay_line(p, today) for p in rows)
+    chunks, cur_text = [], ""
+    for ln in text.split("\n"):
+        if len(cur_text) + len(ln) + 1 > 4800:
+            chunks.append(cur_text)
+            cur_text = ""
+        cur_text += ("\n" if cur_text else "") + ln
+    chunks.append(cur_text)
+    msgs = [{"type": "text", "text": c} for c in chunks[:3]]
+    todo = [p for p in rows if not plain(p, "入金連絡")] or rows
+    msgs.append({"type": "flex", "altText": "入金の連絡を記録する",
+                 "contents": {"type": "carousel", "contents": [pay_bubble(p) for p in todo[:10]]}})
+    line_reply(event["replyToken"], msgs[:5])
+
+
+def handle_payment_button(event: dict, closer: dict) -> bool:
+    text = event["message"]["text"].strip()
+    if not text.startswith(PAY_PREFIX):
+        return False
+    m = re.match(r"^入金連絡\s+(予定|済み)\s+([0-9a-fA-F-]{32,36})$", text)
+    reply, uid = event["replyToken"], event["source"]["userId"]
+    if not m:
+        line_reply(reply, [{"type": "text", "text": "ボタンの内容が読み取れませんでした。メニューの『入金確認』から押してください。"}])
+        return True
+    kind, page_id = m.group(1), m.group(2)
+    try:
+        p = notion_call("GET", f"pages/{page_id}")
+    except Exception:
+        line_reply(reply, [{"type": "text", "text": "案件が見つかりませんでした。メニューの『入金確認』から押してください。"}])
+        return True
+    name = plain(p, "お客様名")
+    if plain(p, "クローザー") != (closer.get("closer_name") or ""):
+        line_reply(reply, [{"type": "text", "text": f"{name}は、あなたの案件ではありません。"}])
+        return True
+    today = datetime.now(JST).date().isoformat()
+    if kind == "済み":
+        notion_call("PATCH", f"pages/{p['id']}", {"properties": {"入金連絡": {"select": {"name": "入金済みの連絡あり"}},
+                                                                 "入金連絡の記録日": {"date": {"start": today}}}})
+        line_reply(reply, [{"type": "text", "text": f"📣 {name}は「お客様から入金済みと連絡あり」として記録しました。経理が確認します（経理の確認が済むまで、入金確認の一覧には残ります）。"}])
+    else:
+        flow_start(uid, "payment", "date", {"page": p["id"]})
+        line_reply(reply, [{"type": "text", "text": f"{name}の入金予定日は、いつだとお客様から連絡がありましたか？\n例: 12/25 または 2026-12-25\n（やめるときは「やめる」と送ってください）"}])
+    return True
+
+
+def handle_payment_date(event: dict, closer: dict) -> bool:
+    row = flow_active(event["source"]["userId"], "payment")
+    if not row:
+        return False
+    reply = event["replyToken"]
+    if row.get("expired"):
+        line_reply(reply, [{"type": "text", "text": "時間が空いたので、いったん閉じました。もう一度『入金確認』のボタンから進めてください。"}])
+        return True
+    text = event["message"]["text"].strip()
+    if text in ("やめる", "キャンセル", "中止"):
+        flow_update(row, status="payment_cancelled")
+        line_reply(reply, [{"type": "text", "text": "やめました。"}])
+        return True
+    today = datetime.now(JST).date()
+    d = parse_postcheck_date(text, today)
+    if not d:
+        line_reply(reply, [{"type": "text", "text": "日付が読み取れませんでした。「12/25」や「2026-12-25」の形で送ってください。"}])
+        return True
+    page_id = flow_data(row).get("page")
+    try:
+        p = notion_call("GET", f"pages/{page_id}")
+    except Exception:
+        flow_update(row, status="payment_cancelled")
+        line_reply(reply, [{"type": "text", "text": "案件が見つかりませんでした。もう一度『入金確認』のボタンから進めてください。"}])
+        return True
+    notion_call("PATCH", f"pages/{p['id']}", {"properties": {
+        "入金連絡": {"select": {"name": "入金予定の連絡あり"}}, "入金予定日（お客様連絡）": {"date": {"start": d.isoformat()}},
+        "入金連絡の記録日": {"date": {"start": today.isoformat()}}}})
+    flow_update(row, status="payment_done")
+    line_reply(reply, [{"type": "text", "text": f"📣 {plain(p, 'お客様名')}の入金予定日を {d.month}/{d.day} として記録しました。経理にも見えます。予定日を過ぎても入金が確認できないときは、入金確認の一覧で知らせます。"}])
+    return True
+
+
 GROUP_LABEL = "group_label"   # グループの名前付け（line_user_id＝グループID、customer_name＝{"shop": "G.L"|"AZ"}）
 
 
@@ -3296,7 +3574,7 @@ def handle_review_raw(event: dict, closer: dict) -> None:
 def handle_new_menu(event: dict, closer: dict) -> bool:
     """新メニューのボタンと、困ったメモ・宣言登録の質問への返信を処理する。処理したらTrue。"""
     text = event["message"]["text"].strip()
-    views = {TALK_TEXT: handle_talk_share, SHARE_TEXT: handle_share, POST_CONTRACT_TEXT: handle_post_contract,
+    views = {FOLLOW_MENU_TEXT: lambda e, c: handle_followup_list(e, c), PAY_MENU_TEXT: lambda e, c: handle_payment_list(e, c), TALK_TEXT: handle_talk_share, SHARE_TEXT: handle_share, POST_CONTRACT_TEXT: handle_post_contract,
              TROUBLE_REVIEW_TEXT: handle_trouble_review, CLOSER_MT_TEXT: handle_review, SELF_REVIEW_TEXT: handle_review}
     if text.startswith(REVIEW_RAW_PREFIX):
         try:
@@ -3315,6 +3593,7 @@ def handle_new_menu(event: dict, closer: dict) -> bool:
     return (deferrable(handle_admin_answer)(event, closer) or handle_share_consent(event, closer) or handle_homework_check(event, closer)
             or handle_trouble(event, closer) or handle_homework(event, closer) or handle_talk_phase(event, closer)
             or handle_build_done(event, closer) or handle_postcheck_button(event, closer) or handle_postcheck_date(event, closer)
+            or handle_followup_button(event, closer) or handle_payment_button(event, closer) or handle_payment_date(event, closer)
             or deferrable(handle_construction_digest)(event, closer) or deferrable(handle_group_register)(event, closer)
             or deferrable(handle_group_proposal)(event, closer))
 
