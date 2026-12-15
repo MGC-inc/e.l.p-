@@ -96,7 +96,7 @@ def main() -> int:
         if not items:
             continue
         n_work = sum(1 for _, k in items if "work" in k)
-        n_svc = sum(1 for _, k in items if "service" in k)
+        n_svc = sum(1 for _, k in items if "service" in k or "service2" in k)
         n_sub = sum(1 for _, k in items if "subsidy" in k)
         n_hold = sum(1 for _, k in items if "hold" in k)
         summary.append(f"・{name}：工事日{n_work}／サービス品{n_svc}／助成金{n_sub}／保留{n_hold}（計{len(items)}案件）")

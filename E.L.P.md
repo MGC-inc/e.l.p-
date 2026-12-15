@@ -39,6 +39,7 @@
 | 施工案件の更新まとめ（夜に今川さん確認→施工担当へ）を変えたい | [scripts/construction_digest.py](./scripts/construction_digest.py)（承認の受付は line-webhook/api/webhook.py の handle_construction_digest。施工担当の登録は `scripts/add_closer.py --role construction`）。仕様は [商談分析運用.md](./商談分析運用.md) の「契約後の確認連絡」 |
 | 商談報告グループの結果をNotion商談案件一覧へ自動反映したい（22時のまとめ） | [scripts/deal_reflect.py](./scripts/deal_reflect.py)（`scripts/report_digest.py --apply` から呼ばれる。金額の上書きはせず、不一致・結果不明は要確認として今川さんに通知） |
 | 契約・保留案件のアフターフォロー確認（毎朝）／入金確認（リッチメニュー）を変えたい | [scripts/followup_check.py](./scripts/followup_check.py)（朝の配信。ボタンの受付・入金確認の表示は line-webhook/api/webhook.py の「アフターフォロー確認・入金確認」の節。メニューは scripts/deal_bot_richmenu.py）。Notionの商談案件一覧に 保留フォロー連絡日・サービス品手配連絡日・入金連絡・入金予定日（お客様連絡）・入金連絡の記録日 の列がある |
+| Safie（ウェアラブルカメラ）の担当日の自動割り当て・告知・使用確認を変えたい | [scripts/safie_assign.py](./scripts/safie_assign.py)（関東稼働のアポインターは `KANTO_APPOINTERS`。ボタンの受付は line-webhook/api/webhook.py の handle_safie_button。朝のカードへの一文は scripts/daily_mission.py の safie_today） |
 | 施工案件の「浮き・足りない」（AZ未共有・浄水器/バブル未発送など）を確認したい | [scripts/construction_watch.py](./scripts/construction_watch.py)（毎晩19:47 JSTに今川さんだけへ。0件なら何も送らない） |
 | 今川さん宛ての質問・確認を0:00にまとめて送りたい／深夜に答えた返信を朝6:00以降に返したい | [scripts/quiet_hours.py](./scripts/quiet_hours.py)（送信してよい時間帯の判定）＋ [scripts/flush_deferred.py](./scripts/flush_deferred.py)（保留した返信を朝に送る。毎朝6:07 JSTのRoutine） |
 | 録音が見つからなかった保留転換の案件を、録音が届いたあとに分析し直したい | [scripts/hold_transition_retry.py](./scripts/hold_transition_retry.py)（録音待ちの登録と、毎日の再確認。保留転換検知Routineから呼ぶ） |

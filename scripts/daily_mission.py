@@ -733,6 +733,25 @@ PERSON_NOTICE = {   # (日付, 名前) → その人だけへの一言
 }
 
 
+_SAFIE: dict = {}
+
+
+def safie_today(today: dt.date) -> str:
+    """今日のSafie（ウェアラブルカメラ）担当（scripts/safie_assign.py が決める。deal_recordings storage_path=safie）。"""
+    if today.isoformat() not in _SAFIE:
+        name = ""
+        try:
+            for r in sb_get("deal_recordings?storage_path=eq.safie&order=received_at.desc&limit=30&select=customer_name"):
+                d = json.loads(r.get("customer_name") or "{}")
+                if d.get("date") == today.isoformat():
+                    name = d.get("name") or ""
+                    break
+        except Exception as e:  # noqa: BLE001
+            print(f"safie担当の取得に失敗: {e}")
+        _SAFIE[today.isoformat()] = name
+    return _SAFIE[today.isoformat()]
+
+
 def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date,
                  homework: str | None = None, ask_homework: bool = False) -> dict:
     """横に2枚（今日の必達／今月の着地と予算）のカルーセル。1通として数える。"""
@@ -744,6 +763,10 @@ def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date
     else:
         body.append({"type": "text", "text": status, "size": "sm", "wrap": True, "color": color})
     notice = PERSON_NOTICE.get((today.isoformat(), m.get("name"))) or (DAY_NOTICE.get(today.isoformat()) if m.get("role") == "アポインター" else None)   # アポインターだけに出す（今川さん指示）
+    if safie_today(today) and safie_today(today) == m.get("name"):   # Safie担当の日は、毎朝のカードにも書く（忘れ防止。2026-12-16 今川さん指示）
+        body.insert(0, {"type": "box", "layout": "vertical", "backgroundColor": "#E8F0FE", "cornerRadius": "md", "paddingAll": "md",
+                        "contents": [{"type": "text", "text": "🎥 今日はSafie（ウェアラブルカメラ）担当です！充電を確認して、首にかけてアポを回ってください。最後に「使えたか」を聞きます。",
+                                      "weight": "bold", "size": "sm", "wrap": True, "color": "#1F3A5F"}]})
     if notice:   # 日付指定のお知らせ（その日の朝だけ、カードの一番上に強調して出す）
         body.insert(0, {"type": "box", "layout": "vertical", "backgroundColor": "#FDECEA", "cornerRadius": "md", "paddingAll": "md",
                         "contents": [{"type": "text", "text": notice, "weight": "bold", "size": "md", "wrap": True, "color": "#B3261E"}]})

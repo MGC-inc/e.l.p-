@@ -16,6 +16,9 @@ name: routines
 #   15 14 * * *      23:15        施工案件の見落としチェック（construction_watch.py）
 #   47 23 * * *      08:47        契約後の確認連絡の催促（post_contract_check.py）
 #   00 23 * * *      08:00        契約・保留のアフターフォロー確認の配信（followup_check.py）
+#   00 22 * * *      07:00        Safie担当を決めておく（safie_assign.py --mode prepare）
+#   30 22 * * *      07:30        Safie担当の朝の知らせ（safie_assign.py --mode morning）
+#   05 12 * * *      21:05        Safieの使用確認と、明日の担当の告知（safie_assign.py --mode evening）
 #   07 01 * * 4      木 10:07     アポ録音の送信を促す（apo_recording_prompt.py）
 #   00 12 * * *      21:00        録音分析（アポ＋商談。deal_batch.py）…Gemini
 #   00 00 * * *      09:00        クーリングオフ検知（notion_watch.py cooling_off）
@@ -27,7 +30,7 @@ on:
       job:
         description: "実行する処理"
         type: choice
-        options: [report_digest, deal_batch, cooling_off, hold_transition, flush_deferred, kpi_actuals_sync, homework_eve, homework_check, construction_digest, construction_watch, post_contract_check, followup_check, apo_recording_prompt]
+        options: [report_digest, deal_batch, cooling_off, hold_transition, flush_deferred, kpi_actuals_sync, homework_eve, homework_check, construction_digest, construction_watch, post_contract_check, followup_check, safie_prepare, safie_morning, safie_evening, apo_recording_prompt]
         default: post_contract_check
   schedule:
     - cron: "7 21 * * *"
@@ -38,6 +41,9 @@ on:
     - cron: "15 14 * * *"
     - cron: "47 23 * * *"
     - cron: "0 23 * * *"
+    - cron: "0 22 * * *"
+    - cron: "30 22 * * *"
+    - cron: "5 12 * * *"
     - cron: "7 1 * * 4"
 
 jobs:
@@ -63,6 +69,9 @@ jobs:
             "15 14 * * *"|construction_watch)       CMD="scripts/construction_watch.py" ;;
             "47 23 * * *"|post_contract_check)      CMD="scripts/post_contract_check.py" ;;
             "0 23 * * *"|followup_check)            CMD="scripts/followup_check.py" ;;
+            "0 22 * * *"|safie_prepare)             CMD="scripts/safie_assign.py --mode prepare" ;;
+            "30 22 * * *"|safie_morning)            CMD="scripts/safie_assign.py --mode morning" ;;
+            "5 12 * * *"|safie_evening)             CMD="scripts/safie_assign.py --mode evening" ;;
             "7 1 * * 4"|apo_recording_prompt)       CMD="scripts/apo_recording_prompt.py" ;;
             "0 12 * * *"|deal_batch)                CMD="scripts/deal_batch.py" ;;
             "0 0 * * *"|cooling_off)                CMD="scripts/notion_watch.py cooling_off" ;;

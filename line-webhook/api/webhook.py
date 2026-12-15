@@ -1445,7 +1445,7 @@ COOLING_OFF_DAYS = 8
 def cancel_flows(line_user_id: str, keep: tuple = ()) -> None:
     """メニューが押されたら、途中だった質問（フィードバック・目標・困ったメモ。宣言は残す）は閉じる。
     keepに入れた種類は閉じない（宣言は、ほかのボタンを押しても消さず、あとから続きから再開できる）。"""
-    kinds = ",".join(k for k in ("feedback", "target", "homework", "trouble", "postcheck", "payment", "holdlost", "holdwin") if k not in keep)
+    kinds = ",".join(k for k in ("feedback", "target", "homework", "trouble", "postcheck", "payment", "holdlost", "holdwin", "safiecomment") if k not in keep)
     if kinds:
         sb("PATCH", f"deal_recordings?line_user_id=eq.{line_user_id}&storage_path=in.({kinds})"
                     "&status=like.awaiting*", {"status": "flow_cancelled"})
@@ -2747,11 +2747,12 @@ AF_LOOKBACK_DAYS = 60
 #   コード → 押したときの動き（文言は「アフター確認 <コード> <ページID>」）
 AF_ITEMS = {
     "work": ("工事日は確定していますか？", [("工事日確定した", "確定"), ("工事日リスケ", "リスケ"), ("完工済み", "完工"), ("まだ", "まだ")]),
-    "service": ("サービス品の手配について、お客様に進捗を連絡しましたか？", [("連絡した", "サービス品"), ("まだ", "まだ")]),
+    "service": ("サービス品の手配について、お客様に進捗を連絡しましたか？", [("連絡した", "サービス品"), ("送付も完了した", "サービス品送付"), ("まだ", "まだ")]),
+    "service2": ("サービス品はお客様への送付まで完了しましたか？（送付し終わるまで、毎朝確認します）", [("送付完了した", "サービス品送付"), ("まだ", "まだ")]),
     "subsidy": ("助成金について、お客様に進捗を連絡しましたか？", [("連絡した", "助成金"), ("まだ", "まだ")]),
     "hold": ("契約を促す連絡はできていますか？", [("連絡した", "保留連絡"), ("まだ", "まだ"), ("契約になった", "保留契約"), ("失注になった", "保留失注")]),
 }
-AF_CODES = {"確定", "リスケ", "完工", "まだ", "サービス品", "助成金", "保留連絡", "保留契約", "保留失注"}
+AF_CODES = {"確定", "リスケ", "完工", "まだ", "サービス品", "サービス品送付", "助成金", "保留連絡", "保留契約", "保留失注"}
 
 
 def af_pending(name: str) -> list[tuple[dict, list[str]]]:
@@ -2773,8 +2774,8 @@ def af_pending(name: str) -> list[tuple[dict, list[str]]]:
                         continue
                     if plain(p, "契約後確認") != "確認済み":
                         kinds.append("work")
-                    if p["properties"]["サービス品の有無"]["checkbox"] and not plain(p, "サービス品手配連絡日"):
-                        kinds.append("service")
+                    if p["properties"]["サービス品の有無"]["checkbox"] and not plain(p, "サービス品送付完了日"):
+                        kinds.append("service" if not plain(p, "サービス品手配連絡日") else "service2")   # 連絡してから、送付が終わるまで毎朝確認する
                     if p["properties"]["助成金あり"]["checkbox"] and not plain(p, "助成金連絡日"):
                         kinds.append("subsidy")
                 elif not plain(p, "保留フォロー連絡日"):
@@ -2794,7 +2795,7 @@ def af_bubbles(p: dict, kinds: list[str]) -> list[dict]:
     out = []
     for k in kinds:
         ask, buttons = AF_ITEMS[k]
-        title = {"work": "【契約・工事】", "service": "【契約・サービス品】", "subsidy": "【契約・助成金】", "hold": "【保留】"}[k]
+        title = {"work": "【契約・工事】", "service": "【契約・サービス品】", "service2": "【契約・サービス品の送付】", "subsidy": "【契約・助成金】", "hold": "【保留】"}[k]
         footer = [{"type": "button", "style": "secondary" if code == "まだ" else "primary", "height": "sm",
                    "color": "#1F3A5F" if code not in ("保留失注", "まだ") else ("#C0392B" if code == "保留失注" else "#999999"),
                    "action": {"type": "message", "label": label[:20], "text": f"{AF_PREFIX}{code} {p['id']}"}} for label, code in buttons]
@@ -2886,7 +2887,13 @@ def handle_followup_button(event: dict, closer: dict) -> bool:
         line_reply(reply, [{"type": "text", "text": f"{name}の工事日がリスケになったのですね。新しい工事日は、いつになりましたか？\n例: 12/25 または 2026-12-25\n決まっていないときは「未定」と送ってください。\n（やめるときは「やめる」）"}])
     elif code == "サービス品":
         notion_call("PATCH", f"pages/{p['id']}", {"properties": {"サービス品手配連絡日": {"date": {"start": today}}}})
-        line_reply(reply, [{"type": "text", "text": f"✅ {name}のサービス品の進捗は、お客様に連絡済みとして記録しました。明日からこの項目の催促はありません。"}])
+        line_reply(reply, [{"type": "text", "text": f"✅ {name}のサービス品の進捗は、お客様に連絡済みとして記録しました。\n送付が終わるまでは、毎朝「送付は完了しましたか？」とお知らせします。送り終えたら「送付完了した」を押してください。"}])
+    elif code == "サービス品送付":
+        props = {"サービス品送付完了日": {"date": {"start": today}}}
+        if not plain(p, "サービス品手配連絡日"):
+            props["サービス品手配連絡日"] = {"date": {"start": today}}
+        notion_call("PATCH", f"pages/{p['id']}", {"properties": props})
+        line_reply(reply, [{"type": "text", "text": f"✅ {name}のサービス品は、お客様への送付まで完了として記録しました。明日からこの項目の催促はありません。"}])
     elif code == "助成金":
         notion_call("PATCH", f"pages/{p['id']}", {"properties": {"助成金連絡日": {"date": {"start": today}}}})
         line_reply(reply, [{"type": "text", "text": f"✅ {name}の助成金の進捗は、お客様に連絡済みとして記録しました。明日からこの項目の催促はありません。"}])
@@ -3110,6 +3117,104 @@ def handle_payment_date(event: dict, closer: dict) -> bool:
         "入金連絡の記録日": {"date": {"start": today.isoformat()}}}})
     flow_update(row, status="payment_done")
     line_reply(reply, [{"type": "text", "text": f"📣 {plain(p, 'お客様名')}の入金予定日を {d.month}/{d.day} として記録しました。経理にも見えます。予定日を過ぎても入金が確認できないときは、入金確認の一覧で知らせます。"}])
+    return True
+
+
+# ---------- Safie（ウェアラブルカメラ）の担当日（2026-12-16 今川さん指示） ----------
+# 関東に1台だけあるカメラを、関東稼働のアポインターから日替わりで割り当てる（scripts/safie_assign.py が選んで告知する）。
+# 本人が答えるのは、①前日の夜に「準備できたか」（充電・持ち物）②その日の最後に「使って稼働できたか」。
+# 準備できない・使えなかったときは、理由（充電不足／忘れた／その他＝コメント）まで聞く。記録は deal_recordings
+# （storage_path=safie、customer_name＝JSON {date,name,prep,prep_reason,used,use_reason,use_comment,…}）。
+SAFIE_PATH = "safie"
+SAFIE_PREFIX = "safie "
+SAFIE_REASONS = ("充電不足", "忘れた", "その他")
+
+
+def safie_row(row_id: str) -> dict | None:
+    rows = sb("GET", f"deal_recordings?id=eq.{row_id}&storage_path=eq.{SAFIE_PATH}&select=*") or []
+    return rows[0] if rows else None
+
+
+def safie_data(row: dict) -> dict:
+    try:
+        return json.loads(row.get("customer_name") or "{}")
+    except json.JSONDecodeError:
+        return {}
+
+
+def safie_save(row: dict, data: dict) -> None:
+    sb("PATCH", f"deal_recordings?id=eq.{row['id']}", {"customer_name": json.dumps(data, ensure_ascii=False)})
+
+
+def _safie_reason_buttons(phase: str, row_id) -> dict:
+    return {"items": [{"type": "action", "action": {"type": "message", "label": r, "text": f"{SAFIE_PREFIX}理由 {phase} {r} {row_id}"}} for r in SAFIE_REASONS]}
+
+
+def handle_safie_button(event: dict, closer: dict) -> bool:
+    text = event["message"]["text"].strip()
+    if not text.startswith(SAFIE_PREFIX):
+        return False
+    reply, uid = event["replyToken"], event["source"]["userId"]
+    m = re.match(r"^safie\s+(準備OK|準備NG|使えた|使えなかった)\s+(\d+)$", text)
+    m2 = re.match(r"^safie\s+理由\s+(prep|use)\s+(\S+)\s+(\d+)$", text)
+    if not m and not m2:
+        line_reply(reply, [{"type": "text", "text": "ボタンの内容が読み取れませんでした。"}])
+        return True
+    row = safie_row((m or m2).group(2) if m else m2.group(3))
+    if not row or row.get("line_user_id") != uid:
+        line_reply(reply, [{"type": "text", "text": "この確認は、カメラ担当の本人だけが押せます。"}])
+        return True
+    d = safie_data(row)
+    now = datetime.now(JST).isoformat(timespec="minutes")
+    if m:
+        act, rid = m.group(1), m.group(2)
+        if act == "準備OK":
+            d.update({"prep": "ok", "prep_at": now})
+            safie_save(row, d)
+            line_reply(reply, [{"type": "text", "text": "✅ 準備OKで記録しました。明日（当日）はSafieを首にかけて、アポを回ってください！"}])
+        elif act == "準備NG":
+            d.update({"prep": "ng", "prep_at": now})
+            safie_save(row, d)
+            line_reply(reply, [{"type": "text", "text": "準備できない理由を選んでください。", "quickReply": _safie_reason_buttons("prep", rid)}])
+        elif act == "使えた":
+            d.update({"used": "yes", "used_at": now})
+            safie_save(row, d)
+            line_reply(reply, [{"type": "text", "text": "✅ Safieを使って稼働できたと記録しました。お疲れさまでした！撮影した内容は、アポの質の振り返りに使いましょう。"}])
+        else:
+            d.update({"used": "no", "used_at": now})
+            safie_save(row, d)
+            line_reply(reply, [{"type": "text", "text": "使えなかった理由を選んでください。", "quickReply": _safie_reason_buttons("use", rid)}])
+        return True
+    phase, reason, rid = m2.group(1), m2.group(2), m2.group(3)
+    if reason not in SAFIE_REASONS:
+        line_reply(reply, [{"type": "text", "text": "理由を選び直してください。"}])
+        return True
+    d[f"{phase}_reason"] = reason
+    safie_save(row, d)
+    if reason == "その他":
+        flow_start(uid, "safiecomment", phase, {"id": rid})
+        line_reply(reply, [{"type": "text", "text": "理由をコメントで教えてください（例: 機器の不具合、雨で中止 など）。"}])
+    else:
+        line_reply(reply, [{"type": "text", "text": f"「{reason}」で記録しました。" + ("次の担当日に向けて、前日までに準備しましょう。" if phase == "use" else "今夜のうちに、できる準備を進めてください。")}])
+    return True
+
+
+def handle_safie_comment(event: dict, closer: dict) -> bool:
+    row = flow_active(event["source"]["userId"], "safiecomment")
+    if not row:
+        return False
+    reply = event["replyToken"]
+    if row.get("expired"):
+        line_reply(reply, [{"type": "text", "text": "時間が空いたので、いったん閉じました。"}])
+        return True
+    fd = flow_data(row)
+    srow = safie_row(str(fd.get("id")))
+    if srow:
+        d = safie_data(srow)
+        d[f"{row.get('result')}_comment"] = event["message"]["text"].strip()[:300]
+        safie_save(srow, d)
+    flow_update(row, status="safiecomment_done")
+    line_reply(reply, [{"type": "text", "text": "コメントを記録しました。ありがとうございます。"}])
     return True
 
 
@@ -3714,7 +3819,7 @@ def handle_new_menu(event: dict, closer: dict) -> bool:
     return (deferrable(handle_admin_answer)(event, closer) or handle_share_consent(event, closer) or handle_homework_check(event, closer)
             or handle_trouble(event, closer) or handle_homework(event, closer) or handle_talk_phase(event, closer)
             or handle_build_done(event, closer) or handle_postcheck_button(event, closer) or handle_postcheck_date(event, closer)
-            or handle_followup_button(event, closer) or handle_hold_result(event, closer) or handle_payment_button(event, closer) or handle_payment_date(event, closer)
+            or handle_followup_button(event, closer) or handle_safie_button(event, closer) or handle_safie_comment(event, closer) or handle_hold_result(event, closer) or handle_payment_button(event, closer) or handle_payment_date(event, closer)
             or deferrable(handle_construction_digest)(event, closer) or deferrable(handle_group_register)(event, closer)
             or deferrable(handle_group_proposal)(event, closer))
 
