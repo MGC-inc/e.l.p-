@@ -85,11 +85,14 @@ def desired(frm: dt.date) -> tuple[dict, list[str]]:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="frm", required=True)
+    ap.add_argument("--apply-from", default="", help="この日以降の行だけ実績DBに反映する（--from より前の商談の取消などを拾うため）")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     load_env()
     frm = dt.date.fromisoformat(a.frm)
     want, memo, todo = desired(frm)
+    if a.apply_from:
+        want = {k: v for k, v in want.items() if k[0] >= a.apply_from}
     ds = notion("GET", f"/data_sources/{PERFORMANCE_DB}", None, NOTION_VERSION_V2)
     opts = {o["name"] for o in ds["properties"]["メンバー"]["select"]["options"]}
     rows = query_all(f"/data_sources/{PERFORMANCE_DB}/query", {"property": "実績日", "date": {"on_or_after": frm.isoformat()}}, NOTION_VERSION_V2)
