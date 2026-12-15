@@ -128,7 +128,7 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
             old = prop_text(row, "結果")
             props: dict = {}
             line = []
-            allowed = (old in ("", "商談予定", "保留", "失注", "AC") or (old == "契約" and res in CANCELLED))   # 古い報告の再投稿で結果が逆戻りしないように
+            allowed = ((old in ("", "商談予定", "保留", "失注", "AC") and res not in CANCELLED) or (old == "契約" and res in CANCELLED))   # 古い報告の再投稿で結果が逆戻りしないように
             if old != res and allowed:
                 props["結果"] = {"status": {"name": res}}
                 hist = prop_text(row, "結果履歴")

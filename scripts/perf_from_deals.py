@@ -4,7 +4,7 @@
 実績DBは「報告日×メンバー」の行。クローザーの行に 契約・失注・保留・AC数・クーリン・審査落・契約金額、
 アポインターが別の人なら、その人の行に 契約（アポ）・失注（アポ）・保留（アポ）・契約金額（アポ側は半額ずつ）。
 アポとクローザーが同じ人なら、金額は全額でどちらの列にも入れる。
-審査落ち・クーリングオフは、契約は商談日のまま、取消は結果履歴の日付の行に 審査落/クーリン と キャンセル金額 を入れる。
+審査落ち・クーリングオフは、契約もキャンセル金額も商談日の行に入れる（契約金額はそのまま、同じ配分でキャンセル金額にも入れる）。
 すでに数字がある列は上書きしない（違うときは「要確認」）。空欄・0の列だけ埋める。
   python3 scripts/perf_from_deals.py --from 2026-12-07 [--dry-run]
 """
@@ -72,13 +72,12 @@ def desired(frm: dt.date) -> tuple[dict, list[str]]:
             if appo and not same:
                 memo[(d, appo)].append(f"{cust}（アポ・{res}）")
         if res in ("クーリングオフ", "審査落ち"):
-            hist = [m for m in re.findall(r"(\d{4}-\d{2}-\d{2}) " + res, prop_text(p, "結果履歴"))]
-            cd = hist[-1] if hist else d
-            add(cd, closer, "クーリン" if res == "クーリングオフ" else "審査落")
+            # 週次の数字チェック（tools/shuuji/verify_numbers.py）と同じ決まり：取消も商談日の行に、契約金額と同じ配分でキャンセル金額を入れる
+            add(d, closer, "クーリン" if res == "クーリングオフ" else "審査落")
             if amt > 0:
-                add(cd, closer, "キャンセル金額（万円）", half)
+                add(d, closer, "キャンセル金額（万円）", half)
                 if appo and not same:
-                    add(cd, appo, "キャンセル金額（万円）", half)
+                    add(d, appo, "キャンセル金額（万円）", half)
     return want, memo, todo
 
 
