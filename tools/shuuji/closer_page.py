@@ -66,11 +66,27 @@ def fmt(v, m):
     return f"{v:,.1f}" if (m[2] == "sales" or v != int(v)) else f"{int(v)}"
 
 
+def growth(v, a_me, m):
+    """今週が自分の先週までの平均に対してどれだけ伸びたか。率は差（pt）、件数・売上は％。"""
+    if v is None or a_me is None:
+        return "", GREY
+    if m[1] == "r":
+        d = v - a_me
+        t, up = f"{d:+.1f}pt", d > 0.05
+        dn = d < -0.05
+    else:
+        if not a_me:
+            return ("", GREY)
+        d = (v / a_me - 1) * 100
+        t, up, dn = f"{d:+.0f}%", d > 2, d < -2
+    return "自分比 " + t + (" ↑" if up else " ↓" if dn else " →"), ("#2E8B57" if up else "#D64545" if dn else GREY)
+
+
 def column(fig, S, x0, w, y_top, y_bot, title, color, metrics, r, all_grp, mine_grp):
     """1列ぶん（見出し＋各指標の棒と点線）を描く。"""
     S.card(fig, x0, y_top - 0.045, w, 0.045, color)
     fig.text(x0 + 0.012, y_top - 0.0225, title, color="white", fontsize=13, fontweight="bold", va="center")
-    ax = fig.add_axes([x0 + 0.13, y_bot, w - 0.30, y_top - 0.055 - y_bot])
+    ax = fig.add_axes([x0 + 0.13, y_bot, w - 0.34, y_top - 0.055 - y_bot])
     n = len(metrics)
     ax.set_xlim(0, 1); ax.set_ylim(n - 0.5, -0.5)
     ax.axis("off")
@@ -87,12 +103,14 @@ def column(fig, S, x0, w, y_top, y_bot, title, color, metrics, r, all_grp, mine_
                 ax.plot([ref * scale] * 2, [i - 0.42, i + 0.42], color=col, lw=2.2, ls=(0, (1.5, 1.5)), zorder=3)
         fig.text(x0 + 0.008, y_bot + (y_top - 0.055 - y_bot) * (1 - (i + 0.5) / n), m[0], fontsize=11, va="center", color=S.INK)
         yy = y_bot + (y_top - 0.055 - y_bot) * (1 - (i + 0.5) / n)
-        fig.text(x0 + w - 0.165, yy, fmt(v, m), fontsize=14, fontweight="bold", va="center", ha="left", color=S.NAVY)
-        fig.text(x0 + w - 0.098, yy + 0.011, f"全社 {fmt(a_all, m)}", fontsize=9, va="center", ha="left", color=GREY)
-        fig.text(x0 + w - 0.098, yy - 0.011, f"自分 {fmt(a_me, m)}" if a_me is not None else "自分 —", fontsize=9, va="center", ha="left", color=ORANGE)
+        fig.text(x0 + w - 0.19, yy, fmt(v, m), fontsize=14, fontweight="bold", va="center", ha="left", color=S.NAVY)
+        fig.text(x0 + w - 0.122, yy + 0.014, f"全社 {fmt(a_all, m)}", fontsize=8.5, va="center", ha="left", color=GREY)
+        fig.text(x0 + w - 0.065, yy + 0.014, f"自分 {fmt(a_me, m)}" if a_me is not None else "自分 —", fontsize=8.5, va="center", ha="left", color=ORANGE)
+        g, gc = growth(v, a_me, m)
+        fig.text(x0 + w - 0.122, yy - 0.013, g, fontsize=9.5, fontweight="bold", va="center", ha="left", color=gc)
 
 
-def body(fig, S, name, mem, res, cfg, y_top):
+def body(fig, S, name, mem, res, cfg, y_top, both=True):
     """クローザー個人ページの本体（上段の宣言の振り返りより下）。"""
     r = res[name]
     hist = (cfg.get("hist") or {}).get(name, [])
@@ -100,14 +118,19 @@ def body(fig, S, name, mem, res, cfg, y_top):
     act = [res[m] for m in res if mem[m].get("is_manager") != "yes" and res[m].get("perf_days", 7) > 0]
     clo = [res[m] for m in res if mem[m]["role"] == "closer" and res[m].get("perf_days", 7) > 0]
     y_bot = 0.17
-    column(fig, S, 0.025, 0.465, y_top, y_bot, "アポ側　訪問 → アポ → 商談作成", S.TEAL, APO_SIDE, r, act, mine)
-    column(fig, S, 0.51, 0.465, y_top, y_bot, "クロ側　商談 → 契約・売上", S.NAVY, CLO_SIDE, r, clo, mine)
+    if both:
+        column(fig, S, 0.025, 0.465, y_top, y_bot, "アポ側　訪問 → アポ → 商談作成", S.TEAL, APO_SIDE, r, act, mine)
+        column(fig, S, 0.51, 0.465, y_top, y_bot, "クロ側　商談 → 契約・売上", S.NAVY, CLO_SIDE, r, clo, mine)
+    else:   # アポインター：アポ側だけを全幅で（全社平均は全員の平均）
+        column(fig, S, 0.025, 0.95, y_top, y_bot, "アポ側　訪問 → アポ → 商談作成", S.TEAL, APO_SIDE, r, act, mine)
     # 凡例
     fig.text(0.025, y_bot - 0.022, "棒＝先週の自分　", fontsize=10, color=S.BLUE, va="center")
     fig.text(0.115, y_bot - 0.022, "全社平均（灰の点線）", fontsize=10, color=GREY, va="center")
     fig.text(0.26, y_bot - 0.022,
              f"自分の先週までの平均（橙の点線{'・' + str(len(mine)) + '週分' if mine else '・まだ履歴なし'}）", fontsize=10, color=ORANGE, va="center")
     fig.text(0.975, y_bot - 0.022, "商談作成数＝自分のアポから生まれた商談（他クローザーの商談も含む）", fontsize=9, color=S.SUB, va="center", ha="right")
+    if not both:
+        return
     # お客様名（先週の商談の結果別）
     deals = [d for d in (cfg.get("closer_rows") or []) if d["closer"] == name and d["week_start"] == cfg.get("last_monday").isoformat()]
     S.card(fig, 0.025, 0.035, 0.95, 0.085, "white", S.LINE, 1.2)

@@ -291,6 +291,19 @@ def action_block(text):
 
 
 ISSUES = {}   # 個人スライドで出した「最優先の改善項目」を集めて、botの宣言登録で本人に見せる（weekly_issues.json）
+# 代理店の並び＝参入順（今川さん指示 2026-12-16。従業員.md の代理店メンバー表の並びに合わせた。違うときはここを直す）。表にない代理店は最後
+AGENCY_ORDER = ["自社E.L.P", "ピタサチ", "チーム虎春", "wanny", "TRYGROUP", "VIZZ", "ネクアス", "株式会社未来VISION", "NoMax株式会社", "REVRA Group"]
+
+
+def agency_rank(a):
+    return AGENCY_ORDER.index(a) if a in AGENCY_ORDER else len(AGENCY_ORDER)
+
+
+def member_rank(mem, n):
+    """代理店の中の並び＝役職（管理者）→クローザー→アポインター。同じなら名簿の順。"""
+    return (mem[n].get("is_manager") != "yes", mem[n]["role"] != "closer", list(mem).index(n))
+
+
 REVIEW_HIDDEN = {"今川"}  # 先週の宣言の振り返りに出さない人（2026-10-27 今川さん指示）
 
 
@@ -529,7 +542,7 @@ def achievers(pdf, mem, res, pdca, cfg, n):
 # ---------- 6. 個人スライド ----------
 def hw_wrap(text):
     """宣言の全文を、1人1枚の上段に収まる大きさで折り返す。戻り値: (折り返した文, 文字サイズ, 行数)"""
-    for fs, width in ((12, 44), (10.5, 50), (9.5, 58), (8.5, 66)):
+    for fs, width in ((12, 30), (10.5, 35), (9.5, 39), (8.5, 44)):   # 右の◎○×・目標の4つの箱（x=0.6〜）に重ならない幅
         lines = textwrap.wrap(text.replace("\n", " "), width)
         if len(lines) * fs * 1.35 / 72 / H <= 0.13:
             break
@@ -541,7 +554,7 @@ def _person_page(pdf, name, mem, res, pdca, cfg, n, closer_view=False):
     （2026-11-03 今川さん指示:「宣言がズラーっと並んでからKPIがズラーっと並ぶ出力はやめる」）。
     データのない人は、この関数ではなく no_data_page に1ページでまとめる。"""
     role = mem[name]["role"]; is_mgr = mem[name].get("is_manager") == "yes"
-    tname = "アポインター" if role == "appointer" else "クローザー"
+    tname = "アポインター" if role == "appointer" else "クローザー兼アポインター（アポ側・クロ側）"
     fig = slide(pdf, f"④ {name}　（{tname}）", cfg["week"], n)
     r = res[name]
     # --- 上段: 先週の宣言の振り返り（今川さんは出さない） ---
@@ -572,8 +585,8 @@ def _person_page(pdf, name, mem, res, pdca, cfg, n, closer_view=False):
             fig.text(0.2, y0 + strip_h / 2, f"宣言のデータがありません　理由：{why}\n→ MTの最初に口頭で先週の宣言を確認", fontsize=11.5,
                      color=RED, va="center", linespacing=1.4)
         fig.text(0.92, y0 + strip_h / 2, "◎ ○ ×", fontsize=15, ha="center", va="center", color=LINE)
-    if closer_view:   # クローザーは、アポ側とクロ側を1ページにまとめた表示（closer_page.py。2026-12-09 今川さん指示）
-        CP.body(fig, sys.modules[__name__], name, mem, res, cfg, top - strip_h - 0.015)
+    if closer_view:   # クローザーは、アポ側とクロ側を1ページにまとめた表示（closer_page.py。2026-12-09 今川さん指示）。アポインターもアポ側だけ同じ作り（2026-12-16）
+        CP.body(fig, sys.modules[__name__], name, mem, res, cfg, top - strip_h - 0.015, both=(role != "appointer"))
         save(pdf, fig)
         return n + 1
     # 下段（KPI）は、元の配置（高さ0.08〜0.82）を、上段を除いた残りの高さに縮めて置く
@@ -676,10 +689,8 @@ class _Null:
 
 def person(pdf, name, mem, res, pdca, cfg, n):
     """個人ページ。クローザー（管理メインの人を除く）は、アポ側とクロ側を1ページにまとめた版（closer_page.py）。"""
-    if mem[name]["role"] == "closer" and mem[name].get("is_manager") != "yes":
-        _person_page(_Null(), name, mem, res, pdca, cfg, n)   # 課題（weekly_issues.json）だけ集める
-        return _person_page(pdf, name, mem, res, pdca, cfg, n, closer_view=True)
-    return _person_page(pdf, name, mem, res, pdca, cfg, n)
+    _person_page(_Null(), name, mem, res, pdca, cfg, n)   # 課題（weekly_issues.json）だけ集める
+    return _person_page(pdf, name, mem, res, pdca, cfg, n, closer_view=True)
 
 
 def no_data_page(pdf, names, mem, pdca, cfg, n):
@@ -919,14 +930,14 @@ def main(inp, out, strict=False):
         datetime.date.today() - datetime.timedelta(days=datetime.date.today().weekday() + 7)
     pub = os.path.join(out, "public"); os.makedirs(pub, exist_ok=True)
     rows = []
-    for agency in dict.fromkeys(m["agency"] for m in mem.values()):
+    for agency in sorted(dict.fromkeys(m["agency"] for m in mem.values()), key=agency_rank):
         members = [n for n, m in mem.items() if m["agency"] == agency]
-        members.sort(key=lambda n: (mem[n]["role"] != "appointer", mem[n].get("is_manager") == "yes"))
+        members.sort(key=lambda n: member_rank(mem, n))
         fn = f"{secrets.token_urlsafe(9)}.pdf"
         build_deck(os.path.join(pub, fn), agency, members, mem, res, pdca, cfg)
         rows.append([agency, fn]); print(f"スライド {agency}: {len(members)}人 → {fn}")
     # 全社版（全員分を1つに。リーダー会議・今川さん用。deliver.pyは代理店名でしか引かないので配信先には混ざらない）
-    everyone = sorted(mem, key=lambda n: (mem[n]["agency"], mem[n]["role"] != "appointer", mem[n].get("is_manager") == "yes"))
+    everyone = sorted(mem, key=lambda n: (agency_rank(mem[n]["agency"]), *member_rank(mem, n)))
     fn = f"{secrets.token_urlsafe(9)}.pdf"
     build_deck(os.path.join(pub, fn), ALL, everyone, mem, res, pdca, cfg)
     rows.append([ALL, fn]); print(f"スライド {ALL}: {len(everyone)}人 → {fn}")

@@ -54,6 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ELP_MONTH_THROUGH: ${{ inputs.month_through }}
+      ELP_WEEKS_LEFT: "2"   # 今川さん指示 2026-12-16: 12月は更新週を除いて残り2週（月が変わる前に外す）
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
