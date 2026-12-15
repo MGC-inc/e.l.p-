@@ -23,7 +23,7 @@ from monthly_budget_floor import notion, prop_text, query_all  # noqa: E402
 DEAL_DS = "8958bbaf-2c24-4e94-97b2-4c801e60cb37"
 BUDGET_DS = "b1809b1a-e82d-4032-ac86-a32d165d475d"
 V = "2025-09-03"
-RESULTS = ("契約", "保留", "失注", "クーリングオフ", "審査落ち", "AC")
+RESULTS = ("契約", "保留", "失注", "クーリングオフ", "審査落ち", "キャンセル", "AC")
 CANCELLED = ("クーリングオフ", "審査落ち")
 LOOKBACK_DAYS = 45
 JST = dt.timezone(dt.timedelta(hours=9))
