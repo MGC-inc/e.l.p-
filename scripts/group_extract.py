@@ -20,6 +20,7 @@ import urllib.request
 NOTION_VERSION = "2025-09-03"
 CONSTRUCTION_DS = "387d697b-920f-4baf-8e68-a20e5ac69d00"
 MODEL = "gemini-2.5-flash"
+FALLBACK_MODELS = ("gemini-2.5-flash-lite", "gemini-2.5-flash-lite")   # 主モデルが混んでいて（503）応じないときの代わり
 PROGRESS = ["日程調整中", "施工予定", "施工中", "延期・再調整", "完工", "中止"]
 SHIP = ["発送先確認中", "発送準備中", "一部発送", "発送済み", "到着確認済み", "要確認", "対象外"]
 
@@ -130,8 +131,9 @@ def gemini_json(prompt: str):
         raise RuntimeError("GEMINI_API_KEY がありません")
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}}).encode()
     last = None
-    for attempt in range(4):
-        req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key={key}", data=body,
+    models = [MODEL, MODEL, *FALLBACK_MODELS, MODEL]
+    for attempt in range(len(models)):
+        req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{models[attempt]}:generateContent?key={key}", data=body,
                                      headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
@@ -141,8 +143,8 @@ def gemini_json(prompt: str):
             return json.loads(t)
         except urllib.error.HTTPError as e:
             last = e
-            if e.code in (429, 500, 503):
-                time.sleep(5 * (attempt + 1))
+            if e.code in (404, 429, 500, 503):
+                time.sleep(3 * (attempt + 1))
                 continue
             raise
     raise RuntimeError(f"Gemini が応答しませんでした: {last}")
