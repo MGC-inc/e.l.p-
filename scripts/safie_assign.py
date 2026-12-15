@@ -38,6 +38,12 @@ PATH = "safie"
 ADMIN = "今川"
 # 関東稼働のアポインター（商談の訪問先が埼玉など関東の人。違うときはここを直す）。関西・東海の導入は年始から
 KANTO_APPOINTERS = ["依田", "村田旭", "田村"]
+# 期間限定で関東に来るメンバー（名前 → 最終日）。今週（〜12/20）は林さんも関東（2026-12-16 今川さん指示）
+KANTO_TEMP = {"林": dt.date(2026, 12, 20)}
+
+
+def kanto_pool(day: dt.date) -> list[str]:
+    return KANTO_APPOINTERS + [n for n, last in KANTO_TEMP.items() if day <= last]
 RECENT_EXCLUDE_DAYS = 2
 
 
@@ -116,7 +122,8 @@ def activity_scores(names: list[str], today: dt.date) -> dict[str, float]:
 
 
 def pick(day: dt.date, users: dict[str, str]) -> tuple[str, dict]:
-    pool = [n for n in KANTO_APPOINTERS if n in users and n not in declined_names(day)] or [n for n in KANTO_APPOINTERS if n in users]
+    kp = kanto_pool(day)
+    pool = [n for n in kp if n in users and n not in declined_names(day)] or [n for n in kp if n in users]
     scores = activity_scores(pool, day)
     ranked = sorted(pool, key=lambda n: (scores[n], random.random()))
     low = ranked[:max(1, (len(ranked) + 1) // 2)]
