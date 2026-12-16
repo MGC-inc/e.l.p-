@@ -230,6 +230,7 @@ def main() -> None:
         chunks.append(cur)
         for c in chunks:
             res = CD.line_push(uid, [{"type": "text", "text": c}])
+            print(c)   # このチャットで要確認を擦り合わせられるように、送った文面も出力する
             print("今川さんへ送りました:", res)
             ok = ok and res == 200
     if ok:
