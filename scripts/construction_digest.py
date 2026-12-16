@@ -234,6 +234,14 @@ def group_summary(today: dt.date, dry: bool) -> None:
         props, other, newitems = GE.build_proposals(msgs, today, labels)
     except Exception as e:  # noqa: BLE001  失敗したら、発言は消さずに残して、次の実行でやり直す
         print(f"要点の作成に失敗しました（発言は残してあります。次の実行でやり直します）: {e}")
+        if not dry:   # 黙って止まると、完工連絡などが何日も反映されないままになる（2026-12-16 井木邸）ので、今川さんにも知らせる
+            try:
+                adm = sb("GET", f"closer_line_users?closer_name=eq.{urllib.parse.quote(ADMIN_NAME)}&select=line_user_id") or []
+                if adm:
+                    line_push(adm[0]["line_user_id"], [{"type": "text", "text": (
+                        f"⚠ 施工グループの反映に失敗しました（発言{len(msgs)}件）。発言は残してあるので、次の実行でやり直します。\n原因: {str(e)[:150]}")}])
+            except Exception as e2:  # noqa: BLE001
+                print(f"失敗の通知にも失敗: {e2}")
         return
     admin = sb("GET", f"closer_line_users?closer_name=eq.{urllib.parse.quote(ADMIN_NAME)}&select=line_user_id") or []
     admin_uid = admin[0]["line_user_id"] if admin else ""
