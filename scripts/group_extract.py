@@ -39,6 +39,8 @@ PROMPT = """あなたは、訪問営業会社の施工案件管理の補助で�
         "施工日時": "YYYY-MM-DDTHH:MM:00+09:00（日付と時刻が発言で確定しているときだけ。時刻が不明なら入れない）",
         "機器発送状況": "{ship} のどれか（発言から明らかなときだけ）"
       }},
+      "cancel_kind": "契約が取り消された連絡のとき、理由から次のどれか: クーリングオフ（お客様都合の解約・やっぱりやめる・撤回）／審査落ち（ローン・信販・与信の審査が通らなかった）／不明（中止・キャンセルとは分かるが種別が読めない）。取り消しでなければ空。施工日の延期・日程変更は取り消しではない",
+      "cancel_reason": "取り消しの理由を一文で（40字以内。発言に書かれた理由だけ。無ければ空）",
       "done_date": "進捗を完工にしたときだけ、完了した日（YYYY-MM-DD）。それ以外は空",
       "note": "「次の確認」に残す一文（60字以内）。決まっていない点・確認が必要な点を書く。なければ空"
     }}
@@ -62,6 +64,7 @@ PROMPT = """あなたは、訪問営業会社の施工案件管理の補助で�
   ③上の②の「【工事完了報告】」を、今川がそのまま別のグループへ転記・転送した投稿（同じ内容・同じお客様名）。②と同じ案件の二重投稿なので、1つにまとめて完工にする。
   お客様名は「井木様」のように「様」で書かれることがあるが、一覧の「井木邸」と同じ案件として扱う（市区町村が合うかも見る）。
   完工にしたときは、報告に書かれた完了日（「日付:12月12日」など）を done_date にYYYY-MM-DDで入れる（発言の日付の年を使う）。
+- 契約の取り消し（中止・キャンセル・解約・クーリングオフ・審査落ち・ローン否決）の連絡は、cancel_kind を入れ、進捗は「中止」にする。理由が書かれていれば cancel_reason に写す。理由から種別が分かるなら（「ローンが通らず」→審査落ち、「お客様が解約したいと」→クーリングオフ）その種別、分からなければ「不明」。
 - 一覧にない案件、雑談、挨拶、案件と関係ない連絡は出さない。
 - 発言にないことを足さない。推測で日付や進捗を決めない。「明日」「来週」は、その発言の日付から計算する。
 - 同じ案件の発言が複数あるときは、いちばん新しい内容を優先し、1つにまとめる。
@@ -171,12 +174,20 @@ def clean(prop: dict, consts: dict[str, dict], sources: set[str]) -> dict | None
         changes["施工日時"] = w
     if ch.get("機器発送状況") in SHIP and ch.get("機器発送状況") != c["ship"]:
         changes["機器発送状況"] = ch["機器発送状況"]
+    ck = str(prop.get("cancel_kind") or "").strip()
+    if ck in ("クーリングオフ", "審査落ち", "不明"):
+        changes["進捗"] = "中止" if ck != "不明" else changes.get("進捗", "")
+        if not changes["進捗"]:
+            del changes["進捗"]
     note = scrub(str(prop.get("note") or ""))[:80]
     summary = scrub(str(prop.get("summary") or ""))[:60]
-    if not (changes or note):
+    if not (changes or note or ck in ("クーリングオフ", "審査落ち", "不明")):
         return None
     src = str(prop.get("source") or "").strip()
     out = {"cid": c["id"], "name": name, "shop": c["shop"], "src": src if src in sources else "", "summary": summary, "changes": changes, "note": note, "by": scrub(str(prop.get("from") or "")).strip()[:20]}
+    if ck in ("クーリングオフ", "審査落ち", "不明"):
+        out["cancel_kind"] = ck
+        out["cancel_reason"] = scrub(str(prop.get("cancel_reason") or ""))[:60]
     dd = str(prop.get("done_date") or "")
     if changes.get("進捗") == "完工" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", dd):
         out["done_date"] = dd   # 完工日は、報告に書かれた日（処理した日ではなく）を使う

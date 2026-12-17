@@ -167,6 +167,11 @@ def auto_apply(q: dict, today: dt.date) -> str:
         return f"{name}：すでに「{txt('進捗')}」のため変更なし"
     ch = q.get("changes") or {}
     props, done = {}, []
+    ck = q.get("cancel_kind") or ""
+    if ck == "不明":   # 種別が読めないキャンセルは自動で変えず、今川さんに確認する（要確認として戻す）
+        raise RuntimeError(f"キャンセル連絡の種別（クーリングオフ／審査落ち）が不明: {name} 理由={q.get('cancel_reason') or '記載なし'}")
+    if ck in ("クーリングオフ", "審査落ち"):
+        ch = dict(ch); ch["進捗"] = "中止"
     if ch.get("進捗") in PROGRESS:
         props["進捗"] = {"select": {"name": ch["進捗"]}}
         done.append(f"進捗→{ch['進捗']}")
@@ -194,7 +199,44 @@ def auto_apply(q: dict, today: dt.date) -> str:
                 done.append(f"商談案件の完工日→{d}")
         except Exception as e:  # noqa: BLE001
             done.append(f"商談案件の完工日は未反映（要確認: {e}）")
+    if ck in ("クーリングオフ", "審査落ち"):
+        done.append(cancel_deal(page, name, ck, q.get("cancel_reason") or "", today))
     return f"{name}：" + "／".join(done)
+
+
+def alert_confirm(uid: str, e: Exception) -> None:
+    """中止・キャンセルの自動反映ができなかった案件（種別不明・商談が契約でない等）を、今川さんだけに知らせる。"""
+    if uid and ("キャンセル連絡" in str(e) or "要確認" in str(e)):
+        line_push(uid, [{"type": "text", "text": f"⚠ 施工グループの中止連絡で確認が必要です。\n{str(e)[:200]}\n商談報告グループの報告と合わせて、このチャットで教えてください。"}])
+
+
+def cancel_deal(page: dict, name: str, ck: str, reason: str, today: dt.date) -> str:
+    """施工グループの中止連絡を、紐づく商談案件の結果（クーリングオフ／審査落ち）に反映する。契約のものだけ変える（2026-12-18 今川さん指示）。
+    実績DBのキャンセル金額は perf_from_deals で商談日の行に入れ直す。"""
+    from monthly_budget_floor import notion
+    V = "2025-09-03"
+    rel = [x["id"] for x in ((page.get("properties") or {}).get("商談案件") or {}).get("relation") or []]
+    if not rel:
+        raise RuntimeError(f"{name}: 紐づく商談案件がなく結果を変えられません（要確認）")
+    deal = notion("GET", f"/pages/{rel[0]}", None, V)
+    pr = deal["properties"]
+    old = ((pr.get("結果") or {}).get("select") or {}).get("name", "")
+    if old == ck:
+        return "商談の結果は反映済み"
+    if old != "契約":
+        raise RuntimeError(f"{name}: 商談の結果が「{old or '空'}」で契約ではないため自動変更しません（要確認）")
+    hist = "".join(x.get("plain_text", "") for x in (pr.get("結果履歴") or {}).get("rich_text", []))
+    line = f"{today.isoformat()} 契約→{ck}" + (f"（{reason}）" if reason else "") + "（施工グループの連絡）"
+    notion("PATCH", f"/pages/{rel[0]}", {"properties": {
+        "結果": {"select": {"name": ck}},
+        "結果履歴": {"rich_text": [{"type": "text", "text": {"content": ((hist + "\n") if hist else "") + line}}]}}}, V)
+    try:
+        import subprocess, sys as _s
+        subprocess.run([_s.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "perf_from_deals.py"),
+                        "--from", (today - dt.timedelta(days=45)).isoformat()], check=False, timeout=300)
+    except Exception as e:  # noqa: BLE001
+        return f"商談の結果→{ck}（実績DBへの反映は未実施: {e}）"
+    return f"商談の結果 契約→{ck}・実績DB反映"
 
 
 def group_summary(today: dt.date, dry: bool) -> None:
@@ -267,14 +309,14 @@ def group_summary(today: dt.date, dry: bool) -> None:
             try:
                 auto_done.append(auto_apply(q, today)); sb("PATCH", f"deal_recordings?id=eq.{i}", {"status": "proposal_applied"})
             except Exception as e:  # noqa: BLE001
-                print(f"自動反映に失敗（確認カードに残します）: {q.get('name')} {e}"); keep_cards.append((q, i))
+                print(f"自動反映に失敗（確認カードに残します）: {q.get('name')} {e}"); keep_cards.append((q, i)); alert_confirm(admin_uid, e)
         cards = keep_cards
         keep = []
         for q, i in props_ids:
             try:
                 auto_done.append(auto_apply(q, today)); sb("PATCH", f"deal_recordings?id=eq.{i}", {"status": "proposal_applied"})
             except Exception as e:  # noqa: BLE001
-                print(f"自動反映に失敗（確認に残します）: {q.get('name')} {e}"); keep.append((q, i))
+                print(f"自動反映に失敗（確認に残します）: {q.get('name')} {e}"); keep.append((q, i)); alert_confirm(admin_uid, e)
         props_ids = keep
         props = [q for q, _ in props_ids]
         ids = [i for _, i in props_ids]
