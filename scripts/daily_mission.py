@@ -752,6 +752,31 @@ def safie_today(today: dt.date) -> str:
     return _SAFIE[today.isoformat()]
 
 
+def skill_plan_bubble(today: dt.date, name: str) -> dict | None:
+    """個人スキルチャートからの「課題・見込み・アクションプラン」カード（tools/shuuji/skill_plan/plan_<日付>.json。scripts/skill_plan.py が作る）。
+    その日付のファイルがある朝だけ、3枚目のカードとして出す（2026-12-18 今川さん指示）。"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "shuuji", "skill_plan", f"plan_{today.isoformat()}.json")
+    try:
+        ent = json.load(open(path, encoding="utf8")).get(name)
+    except Exception:  # noqa: BLE001
+        return None
+    if not ent or not ent.get("issues"):
+        return None
+    c = [{"type": "text", "text": "📈 あなたの課題と伸ばし方", "weight": "bold", "size": "lg", "color": "#1F3A5F"},
+         {"type": "text", "text": "スキルチャート（9/1〜12/17、平均＝3点）より" + ("　※データが少なく参考値" if ent.get("ref") else ""), "size": "xs", "color": "#888888", "wrap": True}]
+    for n, it in enumerate(ent["issues"][:3], 1):
+        part = "（クロ）" if it["part"] == "クロ" else "（アポ）"
+        c += [{"type": "separator", "margin": "md"},
+              {"type": "text", "text": f"課題{n}：{it['item']}{part}", "weight": "bold", "size": "md", "color": "#B3261E", "wrap": True, "margin": "md"},
+              {"type": "text", "text": f"いま {it['now']}（{it['score']:.1f}点）" + (f"／平均的な水準 {it['avg']}" if it.get("avg") else ""), "size": "sm", "wrap": True, "color": "#444444"}]
+        if it.get("gain"):
+            c.append({"type": "text", "text": f"📊 改善すると：{it['gain']}（目安）", "size": "sm", "wrap": True, "weight": "bold", "color": "#1F7A3A"})
+        if it.get("action"):
+            c.append({"type": "text", "text": f"✅ やること：{it['action']}", "size": "sm", "wrap": True, "color": "#1F3A5F"})
+    c.append({"type": "text", "text": "この中から1つ選んで、今週の宣言にしてください。", "size": "xs", "wrap": True, "color": "#888888", "margin": "md"})
+    return {"type": "bubble", "size": "mega", "body": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": c}}
+
+
 def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date,
                  homework: str | None = None, ask_homework: bool = False) -> dict:
     """横に2枚（今日の必達／今月の着地と予算）のカルーセル。1通として数える。"""
@@ -804,7 +829,11 @@ def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date
           "body": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": body2}}
     what, num = ("契約", m["contract_today"]) if m["contract_mode"] else ("アポ", m["today_target"])
     alt = (("【お願い】今日のベストアポの録音をBotに1件送ってください！" if notice else "") + f"【今日の任された数字】{what}{num}件｜{status}" + (f"｜今週の狙い+{man(m['money']['week_aim'])}" if m["money"] else ""))
-    return {"type": "flex", "altText": alt, "contents": {"type": "carousel", "contents": [b1, b2]}}
+    bubbles = [b1, b2]
+    b3 = skill_plan_bubble(today, m.get("name"))
+    if b3:
+        bubbles.append(b3)
+    return {"type": "flex", "altText": alt, "contents": {"type": "carousel", "contents": bubbles}}
 
 
 def week_homework(today: dt.date) -> dict[str, str]:
