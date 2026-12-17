@@ -775,8 +775,10 @@ def skill_plan_bubble(today: dt.date, name: str) -> dict | None:
             c.append({"type": "text", "text": f"📊 改善すると：{it['gain']}（目安）", "size": "sm", "wrap": True, "weight": "bold", "color": "#1F7A3A"})
         if it.get("action"):
             c.append({"type": "text", "text": f"✅ やること：{it['action']}", "size": "sm", "wrap": True, "color": "#1F3A5F"})
-    c.append({"type": "text", "text": "この中から1つ選んで、今週の宣言にしてください。", "size": "xs", "wrap": True, "color": "#888888", "margin": "md"})
-    return {"type": "bubble", "size": "mega", "body": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": c}}
+    c.append({"type": "text", "text": "課題のうち1つを選んで、今週の宣言にしてください。下のボタンから登録できます。", "size": "sm", "weight": "bold", "wrap": True, "color": "#B3261E", "margin": "md"})
+    return {"type": "bubble", "size": "mega", "body": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": c},
+            "footer": {"type": "box", "layout": "vertical", "contents": [
+                {"type": "button", "style": "primary", "color": "#C0392B", "action": {"type": "message", "label": HW_BUTTON, "text": HW_BUTTON}}]}}
 
 
 def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date,
