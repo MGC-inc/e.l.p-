@@ -357,14 +357,23 @@ def team(pdf, agency, members, mem, res, cfg, all_tot, n):
     ag, _ = B.agency_totals(res, mem, cfg)
     tot = all_tot if agency == ALL else ag.get(agency, [0] * 6)[:5]
     fig.text(0.035, 0.83, f"{agency}の先週の実績（{len(members)}名）", fontsize=15, fontweight="bold", color=INK)
+    wk = cfg["last_monday"].isoformat()
+    ms = set(members)
+    own = sum(1 for d in (cfg.get("closer_rows") or []) if d["week_start"] == wk and d["closer"] in ms and d.get("own") == "1")
+    other = sum(1 for d in (cfg.get("closer_rows") or []) if d["week_start"] == wk and d["closer"] in ms and d.get("own") != "1")
     for i, (lab, v) in enumerate(zip(B.METRICS, tot)):
         x = 0.035 + i * 0.19
         card(fig, x, 0.6, 0.175, 0.2, BG)  # 売上は実質売上（キャンセル差し引き後）
+        if i == 2:   # 商談＝クローザーとして打った数（自アポ・他アポ別）。商談作成数（アポインターとして商談につなげた数）は個人ページに出す
+            lab = "商談数"
+            fig.text(x + 0.0875, 0.615, f"自アポ {own}件／他アポ {other}件", fontsize=10.5, ha="center", color=BLUE, fontweight="bold")
         fig.text(x + 0.0875, 0.75, lab, fontsize=13, ha="center", color=SUB)
         fig.text(x + 0.0875, 0.645, f"{v:,.0f}" if lab != "売上(万円)" else f"{v:,.1f}", fontsize=34,
                  ha="center", fontweight="bold", color=NAVY)
     fig.text(0.035, 0.535, f"訪問→アポ率 {B.rate(tot[1], tot[0])}%　　商談→契約率 {B.rate(tot[3], tot[2])}%",
              fontsize=15, color=BLUE, fontweight="bold")
+    fig.text(0.965, 0.535, "商談数＝クローザーとして打った数（自アポ＋他アポ）／商談作成数＝アポインターとして商談につなげた数（個人ページ）",
+             fontsize=9, color=SUB, ha="right")
     axm = fig.add_axes([0.05, 0.08, 0.4, 0.33]); axw = fig.add_axes([0.55, 0.08, 0.4, 0.33])
     B.draw_progress(axm, axw, cfg, all_tot, fs=1.5)
     fig.text(0.035, 0.46, "全社の進捗（赤い線＝今日の時点で届いていたい位置）", fontsize=13, color=SUB)

@@ -76,6 +76,9 @@ def fmt(v, m):
 
 
 
+CLO_TITLE = "クロ側　商談（打った数）→ 契約・売上"
+
+
 def load_extra(inp):
     """片面・ケツアリの商談と、本人が日報に書いた反省点（notion_to_csv.pyが作る）。"""
     out = {"invalid": [], "reflect": {}}
@@ -123,6 +126,10 @@ def column(fig, S, x0, w, y_top, y_bot, title, color, metrics, r, refs, mine_grp
     """1列ぶん（見出し＋各指標の棒・点線・実数と％・成長）を描く。refs＝{指標名: 全社平均}。"""
     S.card(fig, x0, y_top - 0.04, w, 0.04, color)
     fig.text(x0 + 0.012, y_top - 0.02, title, color="white", fontsize=12.5, fontweight="bold", va="center")
+    if title == CLO_TITLE:
+        mt = r.get("meet_own", 0) + r.get("meet_other", 0)
+        fig.text(x0 + w - 0.012, y_top - 0.02, f"商談数 計{int(mt)}件＝自アポ{int(r.get('meet_own', 0))}＋他アポ{int(r.get('meet_other', 0))}",
+                 color="white", fontsize=10.5, fontweight="bold", va="center", ha="right")
     h = y_top - 0.045 - y_bot
     ax = fig.add_axes([x0 + 0.125, y_bot, w - 0.345, h])
     n = len(metrics)
@@ -293,12 +300,12 @@ def page(pdf, S, name, mem, res, pdca, cfg, n):
 
     rows = []
     if role == "appointer":
-        rows += column(fig, S, 0.025, 0.95, y_top, y_bot, "アポ側　訪問 → アポ → 商談作成", S.TEAL, APO_SIDE, r, refs_all, mine)
+        rows += column(fig, S, 0.025, 0.95, y_top, y_bot, "アポ側　訪問 → アポ → 商談作成（商談につなげた数）", S.TEAL, APO_SIDE, r, refs_all, mine)
     elif is_mgr:
-        rows += column(fig, S, 0.025, 0.95, y_top, y_bot, "クロ側　商談 → 契約・売上", S.NAVY, CLO_SIDE, r, refs_all, mine)
+        rows += column(fig, S, 0.025, 0.95, y_top, y_bot, CLO_TITLE, S.NAVY, CLO_SIDE, r, refs_all, mine)
     else:
-        rows += column(fig, S, 0.025, 0.475, y_top, y_bot, "アポ側　訪問 → アポ → 商談作成", S.TEAL, APO_SIDE, r, refs_all, mine)
-        rows += column(fig, S, 0.51, 0.465, y_top, y_bot, "クロ側　商談 → 契約・売上", S.NAVY, CLO_SIDE, r, refs_all, mine)
+        rows += column(fig, S, 0.025, 0.475, y_top, y_bot, "アポ側　訪問 → アポ → 商談作成（商談につなげた数）", S.TEAL, APO_SIDE, r, refs_all, mine)
+        rows += column(fig, S, 0.51, 0.465, y_top, y_bot, CLO_TITLE, S.NAVY, CLO_SIDE, r, refs_all, mine)
 
     # --- 下段: 成長 / 伸びていない / 片面・ケツアリ / 商談 ---
     ups = sorted([x for x in rows if x[4] == 1], key=lambda x: -x[5])[:3]
