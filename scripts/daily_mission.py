@@ -755,6 +755,8 @@ def safie_today(today: dt.date) -> str:
 def skill_plan_bubble(today: dt.date, name: str) -> dict | None:
     """個人スキルチャートからの「課題・見込み・アクションプラン」カード（tools/shuuji/skill_plan/plan_<日付>.json。scripts/skill_plan.py が作る）。
     その日付のファイルがある朝だけ、3枚目のカードとして出す（2026-12-18 今川さん指示）。"""
+    if name in ("大谷", "藤江"):   # 対象外（今川さん指示 2026-12-18）
+        return None
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "shuuji", "skill_plan", f"plan_{today.isoformat()}.json")
     try:
         ent = json.load(open(path, encoding="utf8")).get(name)
