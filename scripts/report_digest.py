@@ -178,6 +178,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--input")
+    ap.add_argument("--since", help="YYYY-MM-DD 以降の発言（処理済みも含む）を読み直してNotionに反映する（さかのぼり用。今川さんへは送らず、状態も変えない）")
     ap.add_argument("--apply", action="store_true", help="商談報告の結果を、確認なしでNotionに反映する")
     args = ap.parse_args()
     CD.load_env()
@@ -189,7 +190,8 @@ def main() -> None:
         labels = {m["group"]: m.get("label", "") for m in data}
         rows = [{"id": "t"} for _ in msgs]
     else:
-        rows = CD.sb("GET", "deal_recordings?storage_path=eq.group_message&status=eq.group_pending&order=received_at.asc&select=id,customer_name") or []
+        stq = ("status=in.(group_pending,report_previewed)&received_at=gte." + args.since) if args.since else "status=eq.group_pending"
+        rows = CD.sb("GET", f"deal_recordings?storage_path=eq.group_message&{stq}&order=received_at.asc&limit=3000&select=id,customer_name") or []
         labels = {r["line_user_id"]: json.loads(r["customer_name"]).get("shop", "")
                   for r in (CD.sb("GET", "deal_recordings?storage_path=eq.group_label&select=line_user_id,customer_name") or [])}
         msgs = [json.loads(r["customer_name"]) for r in rows]
@@ -209,6 +211,10 @@ def main() -> None:
         except Exception as e:  # noqa: BLE001  失敗したら発言は消さずに残して、次の実行でやり直す
             print(f"整理に失敗しました（発言は残してあります。次の実行でやり直します）: {e}")
             return
+    if args.since and not (args.dry_run or args.input):   # さかのぼり: 送らず・状態も変えず、結果だけ表示する
+        print("\n\n=====\n\n".join(texts))
+        print(f"\n（さかのぼり {args.since}〜：アポ報告{len(apo_msgs)}件・商談報告{len(shodan_msgs)}件）")
+        return
     if args.dry_run or args.input:
         print("\n\n=====\n\n".join(texts))
         print(f"\n（アポ報告{len(apo_msgs)}件・商談報告{len(shodan_msgs)}件。送っていません）")
