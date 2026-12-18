@@ -42,8 +42,12 @@ KANTO_APPOINTERS = ["依田", "村田旭", "田村"]
 KANTO_TEMP = {"林": dt.date(2026, 12, 20)}
 
 
+WEEKEND_ONLY = {"田村"}   # 平日は稼働しないので、担当は土日だけ（2026-12-18 今川さん指示）
+
+
 def kanto_pool(day: dt.date) -> list[str]:
-    return KANTO_APPOINTERS + [n for n, last in KANTO_TEMP.items() if day <= last]
+    pool = KANTO_APPOINTERS + [n for n, last in KANTO_TEMP.items() if day <= last]
+    return [n for n in pool if not (n in WEEKEND_ONLY and day.weekday() < 5)]
 RECENT_EXCLUDE_DAYS = 2
 
 
