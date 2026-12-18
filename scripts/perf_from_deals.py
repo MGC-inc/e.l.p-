@@ -67,8 +67,8 @@ def desired(frm: dt.date) -> tuple[dict, list[str]]:
         if base_res in OWN:
             c_key, a_key = OWN[base_res]
             add(d, closer, c_key)
-            if a_key and appo:
-                add(d, appo, a_key)
+            if a_key:   # アポインターが空の商談は自アポ（クローザー本人）として（アポ）列にも数える（2026-12-18 山下邸で、数字チェックが止まった）
+                add(d, appo or closer, a_key)
             if base_res == "契約":
                 if amt <= 0:
                     todo.append(f"{cust}（{closer}）{d}：契約ですが売上金額が空のため、実績DBの金額は入れていません")
