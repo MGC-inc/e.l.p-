@@ -6,10 +6,10 @@
 
 選び方: 関東稼働のアポインターのうち、直近2週間のアポ数（稼働日あたり）が低い方の半分から、直近2日の担当を除いて、ランダムに1人選ぶ。
 流れ（JST）:
-  夜 21:05  evening … ①今日の担当に「Safieを使って稼働できたか」を確認（使えなかった→理由：充電不足／忘れた／その他＝コメント）
-                      ②次の稼働日の担当を選び、「明日はカメラ担当です」と告知して準備（充電・持ち物）ができたかを確認
+  夜 21:05  evening … 今日の担当に「Safieを使って稼働できたか」を確認（使えなかった→理由：充電不足／忘れた／その他＝コメント）
+  朝 08:06  announce … 次の稼働日の担当を選び、前日の朝8時に「明日はカメラ担当です」と告知して準備（充電・持ち物）ができたかを確認（2026-12-18 変更。準備は朝8時ごろでないとできないため）
   朝 07:00  prepare … 今日の担当を決めておく（送らない）
-  朝 07:30  morning … 今日の担当が未決なら（初日など）選んで本人に知らせる。今川さんには「今日のカメラは〇〇さん」だけ送る
+  朝 08:03  morning … 今日の担当が未決なら（初日など）選んで本人に知らせる。今川さんには「今日のカメラは〇〇さん」だけ送る
   朝の定期配信（今日の任された数字カード）にも、担当の人にはその旨が載る（scripts/daily_mission.py）
 ボタンの返事は line-webhook/api/webhook.py の handle_safie_button が受けて記録する（deal_recordings: storage_path=safie）。
 月曜・火曜は定休日（祝日は営業）なので担当は付けない。
@@ -168,7 +168,7 @@ def md(d: dt.date) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["morning", "evening", "prepare"], required=True)
+    ap.add_argument("--mode", choices=["morning", "evening", "prepare", "announce"], required=True)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     today = dt.datetime.now(JST).date()
@@ -201,7 +201,24 @@ def main() -> int:
             send(admin, [{"type": "text", "text": f"📷 今日のカメラは {name} さんです" + (f"（{'・'.join(sorted(dn))}さんの辞退で交代）。" if (dn := declined_names(today)) else "。")}])
         return 0
 
-    # evening
+    if a.mode == "announce":   # 前日の朝8時に、次の稼働日の担当へ告知する（今川さん指示 2026-12-18: 準備は朝8時ごろでないとできないため）
+        if not is_workday(today):
+            print("定休日のため告知なし")
+            return 0
+        nd = next_workday(today)
+        nxt = find(nd) or create(nd, users, a.dry_run)
+        if not nxt.get("announced"):
+            rid = nxt["_row"]["id"]
+            send(users[nxt["name"]], [{"type": "text", "text": (
+                f"🎥 {'明日' if nd == today + dt.timedelta(days=1) else '次の稼働日'}（{md(nd)}）はSafie（ウェアラブルカメラ）の担当です。\n"
+                "前日のうちに、①充電する ②持ち物に入れる（忘れ物防止）を済ませてください。当日の朝8時にも、ここで準備の確認をします。\n"
+                "下から選んでください（できない場合は「明日はできません。」を押すと、別の人に替えます）。"), "quickReply": qr(NIGHT_CHOICES(rid))}])
+            if not a.dry_run:
+                update(nxt, announced=True)
+        print(f"次の稼働日（{nd}）の担当: {nxt['name']}")
+        return 0
+
+    # evening（使用確認だけ。告知は announce へ移した）
     cur = find(today)
     if cur and is_workday(today) and not cur.get("used") and not cur.get("usage_asked"):
         rid = cur["_row"]["id"]
@@ -209,17 +226,6 @@ def main() -> int:
                                    "quickReply": qr([("使えた", f"safie 使えた {rid}"), ("使えなかった", f"safie 使えなかった {rid}")])}])
         if not a.dry_run:
             update(cur, usage_asked=True)
-    nd = next_workday(today)
-    nxt = find(nd) or create(nd, users, a.dry_run)
-    if not nxt.get("announced"):
-        rid = nxt["_row"]["id"]
-        send(users[nxt["name"]], [{"type": "text", "text": (
-            f"🎥 明日（{md(nd)}）はSafie（ウェアラブルカメラ）の担当です。\n"
-            "今夜のうちに、①充電する ②持ち物に入れる（忘れ物防止）を済ませてください。明日の朝にも、ここで準備の確認をします。\n"
-            "下から選んでください（できない場合は「明日はできません。」を押すと、別の人に替えます）。"), "quickReply": qr(NIGHT_CHOICES(rid))}])
-        if not a.dry_run:
-            update(nxt, announced=True)
-    print(f"明日（{nd}）の担当: {nxt['name']}")
     return 0
 
 
