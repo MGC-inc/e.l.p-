@@ -8,7 +8,7 @@
 ・メモは要約せず、本人が書いた原文のまま送る（投稿者・日時・場面・本人の解決案を添える）
 ・「回答待ち」（本人が自分で考えても解決に向かわなかったもの）を先に、そのほか（自己解決・考え中）を後に
 ・「自己解決中」のまま1時間以上止まっているメモ（解決案を聞かれて返事が止まったもの）は、回答待ちに移してから送る
-・前日以前からの持ち越しの回答待ちも、毎回1件ずつ送り直す（どれにでも返信で答えられるように）
+・前日以前からの持ち越しの回答待ちは、週1回・月曜の夜だけ1件ずつ送り直す（2026-12-19 今川さん指示。それ以外の日は新しいメモだけ）
 ・先頭に回答状況（未回答の件数・一番古いものが何日待っているか）を出す
 ・終礼でその場で解決したものは、そのメッセージに「終礼で解決」と返信すると、本人には送らず記録だけ残る
 ・送ったメモは「今川共有済み」を立てる。0件の日は何も送らない（配信数を使わない）
@@ -124,6 +124,8 @@ def main() -> None:
                  and now - dt.datetime.fromisoformat(plain(p, "投稿日時")) > dt.timedelta(hours=1)]
         waiting_all += [p for p in moved if p["id"] not in {w["id"] for w in waiting_all}]
     if late:   # 持ち越し（終礼で送ったもの）は送り直さない
+        waiting_all = [p for p in waiting_all if p["id"] in new_ids]
+    elif bdate.weekday() != 0:   # 前日以前からの持ち越しの回答待ちは、毎晩は送らず、週1回・月曜の夜にまとめて送る（今川さん指示 2026-12-19）。新しいメモは毎日どおり
         waiting_all = [p for p in waiting_all if p["id"] in new_ids]
     waiting_new = [p for p in waiting_all if p["id"] in new_ids]
     carry = [p for p in waiting_all if p["id"] not in new_ids]
