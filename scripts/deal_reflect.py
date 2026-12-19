@@ -141,6 +141,9 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
                         pass
                 props["結果履歴"] = {"rich_text": rt((hist + "\n" if hist else "") + f"{day.isoformat()} {('保留→' + res) if old == '保留' else res}{span}（商談報告グループ）")}
                 line.append(f"結果 {old or '未設定'}→{res}")
+                if old == "商談予定":   # 日程調整中で「商談予定」にしていた案件は、実際に商談した日に商談日時を直す（実績DBの集計日がずれないように）
+                    props["商談日時"] = {"date": {"start": day.isoformat()}}
+                    line.append(f"商談日→{day.isoformat()}")
             cur = (row["properties"].get("売上金額") or {}).get("number")
             if res == "契約" and amount and not cur:
                 props["売上金額"] = {"number": amount}
