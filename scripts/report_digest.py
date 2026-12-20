@@ -174,6 +174,23 @@ def build_text(day: dt.date, apo_msgs: list[dict], shodan_msgs: list[dict], appl
     return "\n".join(lines)
 
 
+def post_apply(today: dt.date) -> None:
+    """反映のあとの後処理（2026-12-21 今川さん指示: 食い違いが起きない仕組み）。
+    ①商談DBを正として、実績DBの結果系の列（契約・失注・保留・金額など）を直近1週間ぶん揃える（これが抜けると朝の配信が数字チェックで止まる）
+    ②LINEの生の発言を読み直して、Notionと食い違いがないか機械的に点検し、あれば今川さんに知らせる（tools/shuuji/audit_ignore.txt は確認済みの例外）"""
+    import subprocess
+    py = sys.executable
+    try:
+        subprocess.run([py, os.path.join(HERE, "perf_from_deals.py"), "--from", (today - dt.timedelta(days=45)).isoformat(),
+                        "--apply-from", (today - dt.timedelta(days=7)).isoformat(), "--overwrite"], check=False, timeout=600)
+    except Exception as e:  # noqa: BLE001
+        print(f"実績DBの結果列の同期に失敗: {e}")
+    try:
+        subprocess.run([py, os.path.join(HERE, "report_audit.py"), "--since", (today - dt.timedelta(days=2)).isoformat(), "--push"], check=False, timeout=600)
+    except Exception as e:  # noqa: BLE001
+        print(f"自動点検に失敗: {e}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -198,6 +215,8 @@ def main() -> None:
     pairs = [(r, m) for r, m in zip(rows, msgs) if label_of(m.get("group", ""), labels) in REPORT_LABELS]
     if not pairs:
         print("アポ報告・商談報告の新しい発言はありません。送りません。")
+        if args.apply and not args.since and not args.input:
+            post_apply(today)
         return
     apo_msgs = [m for _, m in pairs if label_of(m.get("group", ""), labels) == LABEL_APO]
     shodan_msgs = [m for _, m in pairs if label_of(m.get("group", ""), labels) == LABEL_SHODAN]
@@ -242,6 +261,8 @@ def main() -> None:
     if ok:
         ids = ",".join(str(r["id"]) for r, _ in pairs)
         CD.sb("PATCH", f"deal_recordings?id=in.({ids})", {"status": "report_previewed"})
+    if args.apply and not args.since:
+        post_apply(today)
 
 
 if __name__ == "__main__":

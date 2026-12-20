@@ -49,6 +49,7 @@
 | モデルを使わない定期処理（KPI反映・宿題リマインド・契約後の催促・施工の見落とし等）の時刻や中身を変えたい | [.github/workflows/routines.yml](./.github/workflows/routines.yml)（冒頭に時刻とスクリプトの一覧）。Geminiを使う処理・Notion MCPが必要な検知はClaudeのRoutineに残す |
 | 毎朝の「今日の任された数字」カード（稼働日にLINEで各メンバーへ送る）を変えたい・確認したい | [scripts/daily_mission.py](./scripts/daily_mission.py)（冒頭の説明を参照）と [.github/workflows/daily-mission.yml](./.github/workflows/daily-mission.yml)。設計の考え方は [商談分析運用.md](./商談分析運用.md) の「毎朝の任された数字カード」 |
 | 資料PDFを登録済み全員へLINEで一斉配信したい（Supabase weekly-pdcaに上げた公開URLを渡す） | [scripts/broadcast_pdf.py](./scripts/broadcast_pdf.py) |
+| LINE報告とNotionの食い違いの自動点検（毎晩22時の処理の最後に自動実行。例外は tools/shuuji/audit_ignore.txt） | [scripts/report_audit.py](./scripts/report_audit.py)（実績DBの結果列の同期は [scripts/perf_from_deals.py](./scripts/perf_from_deals.py) `--overwrite`。呼び出しは [scripts/report_digest.py](./scripts/report_digest.py) の post_apply） |
 | 個人スキルチャート（PDF）から各担当の課題・見込み・アクションプランを作り、朝のカードの3枚目に出したい | [scripts/skill_plan.py](./scripts/skill_plan.py)（入力 tools/shuuji/skill_plan/cards_日付.json → plan_日付.json）。表示は [scripts/daily_mission.py](./scripts/daily_mission.py) の skill_plan_bubble |
 | 顧客が誰で、どんな取引状況か知りたい | [顧客一覧.md](./顧客一覧.md) |
 | 未完了タスクを横断で確認したい | [タスク.md](./タスク.md) |

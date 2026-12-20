@@ -46,11 +46,15 @@ def norm_name(n: str) -> str:
     return (n or "").replace("斉", "齊").replace("齋", "齊").replace("澤", "沢").replace("邉", "辺").replace("邊", "辺").replace("　", "").replace(" ", "").strip()
 
 
+ALIAS = {"鈴木": "鈴木虎春"}   # 稼働中の「鈴木」は鈴木虎春さんだけ（旧在籍の「鈴木」の選択肢に当たらないように）
+
+
 def pick_option(prop: str, raw: str) -> str:
     """報告の名前を、Notionの選択肢のどれかに合わせる（無ければ空）。"""
     raw = norm_name(raw)
     if not raw:
         return ""
+    raw = ALIAS.get(raw, raw)
     opts = options(prop)
     for o in opts:
         if norm_name(o) == raw:
@@ -121,6 +125,11 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
             except (TypeError, ValueError):
                 amount = None
         row, why = find(cust, closer, day)
+        if row is None and not why and res in CANCELLED:
+            # クーリングオフ・審査落ちは、今川さんなど別の人が代わりに報告することがある。同名の「契約」の案件が1件だけならそれを更新する（2026-12-21 山下邸）
+            same = [p for p in open_rows() if base(prop_text(p, "お客様名")) == base(cust) and prop_text(p, "結果") == "契約"]
+            if len(same) == 1:
+                row, closer = same[0], prop_text(same[0], "クローザー") or closer
         if why == "ambiguous":
             todo.append(f"{cust}（{closer}）：同じ日に同名の商談が複数あります")
             continue

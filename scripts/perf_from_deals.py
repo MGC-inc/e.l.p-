@@ -22,6 +22,8 @@ sys.path.insert(0, HERE)
 from monthly_budget_floor import DEAL_DB, JST, NOTION_VERSION_V2, PERFORMANCE_DB, load_env, notion, prop_text, query_all  # noqa: E402
 import deal_reflect as DR  # noqa: E402
 
+MANAGED = ["契約", "契約（アポ）", "失注", "失注（アポ）", "保留", "保留（アポ）", "AC数", "クーリン", "審査落", "契約金額（万円）", "キャンセル金額（万円）",
+           "片面数", "片面数（アポ）", "ケツアリ数", "ケツアリ数（アポ）"]
 OWN = {"契約": ("契約", "契約（アポ）"), "失注": ("失注", "失注（アポ）"), "保留": ("保留", "保留（アポ）"), "AC": ("AC数", None)}
 
 
@@ -94,6 +96,7 @@ def main():
     ap.add_argument("--from", dest="frm", required=True)
     ap.add_argument("--apply-from", default="", help="この日以降の行だけ実績DBに反映する（--from より前の商談の取消などを拾うため）")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--overwrite", action="store_true", help="商談DBを正として、--apply-from 以降の結果系の列（契約・失注・保留・金額など）を上書きする（商談の取消・訂正で実績DBに古い数字が残らないように。毎晩の処理で使う）")
     a = ap.parse_args()
     load_env()
     frm = dt.date.fromisoformat(a.frm)
@@ -126,8 +129,14 @@ def main():
                 cur = _num(row, k)
                 if cur == 0:
                     patch[k] = {"number": v}
+                elif abs(cur - v) > 0.01 and a.overwrite:
+                    patch[k] = {"number": v}
                 elif abs(cur - v) > 0.01:
                     diff.append(f"{k}（実績DB{cur:g}／商談DB{v:g}）")
+            if a.overwrite:
+                for k in MANAGED:
+                    if k not in vals and _num(row, k):
+                        patch[k] = {"number": 0}
             if diff:
                 todo.append(f"{who} {d}：実績DBの既存の数字と違うため上書きしていません → " + "、".join(diff))
             if patch:
@@ -147,6 +156,15 @@ def main():
             if not a.dry_run:
                 notion("POST", "/pages", {"parent": {"type": "data_source_id", "data_source_id": PERFORMANCE_DB}, "properties": props}, NOTION_VERSION_V2)
             done.append(f"新規 {who} {d}：" + "・".join(f"{k}{vals[k]:g}" for k in vals))
+    if a.overwrite and a.apply_from:   # 商談DBに無くなった（取消・訂正された）結果は、実績DBの該当列を0に戻す
+        for (d, who), row in sorted(by.items()):
+            if d < a.apply_from or (d, who) in want:
+                continue
+            zero = {k: {"number": 0} for k in MANAGED if _num(row, k)}
+            if zero:
+                if not a.dry_run:
+                    notion("PATCH", f"/pages/{row['id']}", {"properties": zero}, NOTION_VERSION_V2)
+                done.append(f"訂正 {who} {d}：商談DBに無い結果を0に戻しました（" + "・".join(zero) + "）")
     print("\n".join(done) or "反映なし")
     for t in todo:
         print("要確認:", t)
