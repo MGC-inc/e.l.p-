@@ -215,7 +215,8 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
         if res == "契約" and dl.get("work_date"):
             m2 = re.search(r"(\d{1,2})/(\d{1,2})", dl["work_date"])
             if m2:
-                props["工事予定日"] = {"date": {"start": f"{day.year}-{int(m2.group(1)):02d}-{int(m2.group(2)):02d}"}}
+                y2 = day.year + (1 if int(m2.group(1)) < day.month - 6 else 0)   # 12月の報告の「1/16」は翌年（2026-12-21: 2026-01-16と誤登録されていた）
+                props["工事予定日"] = {"date": {"start": f"{y2}-{int(m2.group(1)):02d}-{int(m2.group(2)):02d}"}}
         if not dry:
             r = notion("POST", "/pages", {"parent": {"type": "data_source_id", "data_source_id": DEAL_DS}, "properties": props}, V)
             _cache.get("rows", []).append(r)
