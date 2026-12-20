@@ -30,7 +30,7 @@ import report_parse as RP  # noqa: E402
 from monthly_budget_floor import NOTION_VERSION_V2, PERFORMANCE_DB, prop_text, query_all  # noqa: E402
 
 KW = [("契約", "契約"), ("クーリングオフ", "クーリングオフ"), ("審査落ち", "審査落ち"), ("キャンセル", "キャンセル"), ("失注", "失注"),
-      ("CLO", "失注"), ("CL", "失注"), ("保留", "保留"), ("AC", "AC")]
+      ("CLO", "失注"), ("CL", "失注"), ("保留", "保留"), ("リスケ", "商談予定"), ("AC", "AC")]
 CUST = re.compile(r"([^\s/／@＠、。,，:：]{1,10}?邸)")
 FINAL_AFTER = ("クーリングオフ", "審査落ち", "キャンセル")
 

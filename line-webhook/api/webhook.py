@@ -3413,6 +3413,140 @@ def handle_construction_digest(event: dict, closer: dict) -> bool:
     return True
 
 
+# ---- 施工部（大谷さん）への共有に対する返信：AZに振る案件（2026-12-21 今川さん指示） ----
+# scripts/construction_share.py が施工担当へ共有文（番号つきの新規依頼）を送り、deal_recordings に share_list（status=share_active）を残す。
+# 施工担当が「②⑤ AZ」「水谷邸はAZ」のように番号か案件名で返信 → 解析して、Notion「施工案件一覧」の施工店を設定し、今川さんに知らせる。
+# 曖昧（以外・全部・番号が範囲外・会社名が両方・案件が特定できない 等）なときは、反映せずに今川さんへ確認する（［反映する］［見送る］）。
+SHARE_LIST = "share_list"
+SHARE_PENDING = "share_reply_pending"
+_CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫"
+
+
+def parse_share_reply(text: str, items: list[dict]) -> dict:
+    """戻り値: {"selected": [item], "company": "AZ"|"G.L"|"", "ambiguous": [理由], "relevant": bool}"""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", re.sub("[①-⑫]", " ", text or ""))   # 丸数字はNFKCで数字になってしまうので、先に外す（下で別に数える）
+    amb: list[str] = []
+    has_az = bool(re.search(r"AZ|エーゼット", t, re.I))
+    has_gl = bool(re.search(r"G\.?L|ジーエル", t, re.I))
+    company = "AZ" if has_az and not has_gl else ("G.L" if has_gl and not has_az else "")
+    if has_az and has_gl:
+        amb.append("AZとG.Lの両方が書かれています")
+    t_nodate = re.sub(r"\d{1,2}/\d{1,2}|\d+\s*(?:日|月|時|分|件)", " ", t)
+    sel: dict[int, dict] = {}
+    for it in items:
+        base_name = re.sub(r"[（(].*?[）)]", "", it["name"]).replace("邸", "")
+        if base_name and base_name in t:
+            sel[it["n"]] = it
+    for ch in _CIRCLED:
+        if ch in text:
+            n = _CIRCLED.index(ch) + 1
+            hit = [it for it in items if it["n"] == n]
+            if hit:
+                sel[n] = hit[0]
+            else:
+                amb.append(f"番号 {n} は一覧にありません")
+    for m in re.finditer(r"(?<![\d.])(\d{1,2})(?![\d.])", t_nodate):
+        n = int(m.group(1))
+        hit = [it for it in items if it["n"] == n]
+        if hit:
+            sel[n] = hit[0]
+        else:
+            amb.append(f"番号 {n} は一覧にありません")
+    if re.search(r"以外|全部|すべて|全て|残り|他は|ほか|どれか|かも|たぶん|多分|？|\?", t):
+        amb.append("「以外・全部・残り」などの言い方や迷いの表現があります")
+    relevant = bool(sel) or has_az or has_gl
+    if relevant and not sel:
+        amb.append("案件（番号か案件名）が特定できません")
+    if relevant and not company:
+        company = "AZ"   # 「AZに振る案件を返信」が決まりなので、会社名が無ければAZ
+    return {"selected": [sel[k] for k in sorted(sel)], "company": company, "ambiguous": amb, "relevant": relevant}
+
+
+def share_apply(assign: list[dict], company: str) -> list[str]:
+    done = []
+    for a in assign:
+        if not a.get("page"):
+            done.append(f"{a['name']}（Notionの施工案件が見つからず未反映）")
+            continue
+        notion_call("PATCH", f"pages/{a['page']}", {"properties": {"施工店": {"select": {"name": company}}}})
+        done.append(a["name"])
+    return done
+
+
+def handle_share_reply(event: dict, closer: dict) -> bool:
+    """施工担当（role=construction）からの、AZに振る案件の返信。"""
+    if closer.get("role") != "construction":
+        return False
+    text = (event.get("message", {}).get("text") or "").strip()
+    rows = sb("GET", f"deal_recordings?storage_path=eq.{SHARE_LIST}&status=eq.share_active&order=received_at.desc&limit=1&select=*") or []
+    if not rows:
+        return False
+    items = (flow_data(rows[0]).get("items") or [])
+    p = parse_share_reply(text, items)
+    if not p["relevant"]:
+        return False
+    reply = event["replyToken"]
+    admin = sb("GET", f"closer_line_users?closer_name=eq.{urllib.parse.quote(ADMIN_NAME)}&select=line_user_id") or []
+    admin_uid = admin[0]["line_user_id"] if admin else ""
+    who = closer.get("closer_name") or "施工担当"
+    names = "、".join(i["name"] for i in p["selected"]) or "（特定できず）"
+    if not p["ambiguous"]:
+        try:
+            done = share_apply(p["selected"], p["company"])
+        except Exception as e:  # noqa: BLE001
+            print(f"share_apply failed: {e}")
+            p["ambiguous"].append(f"Notionへの反映に失敗しました（{str(e)[:60]}）")
+        else:
+            if admin_uid:
+                line_push(admin_uid, [{"type": "text", "text": f"🔧 {who}さんの返信を反映しました。\n施工店：{p['company']} ← {'、'.join(done)}\n（原文）{text[:200]}"}])
+            line_reply(reply, [{"type": "text", "text": f"承知しました。{p['company']}に振る案件：{names}。今川にも共有しました。"}])
+            return True
+    # 曖昧：反映せず、今川さんに確認する
+    pend = {"assign": [{"name": i["name"], "page": i.get("page")} for i in p["selected"]], "company": p["company"] or "AZ", "raw": text[:300], "who": who}
+    made = sb("POST", "deal_recordings", {"line_user_id": admin_uid or "", "storage_path": SHARE_PENDING, "status": "share_pending",
+                                          "customer_name": json.dumps(pend, ensure_ascii=False)})
+    rid = (made[0] if isinstance(made, list) else made)["id"]
+    msg = (f"❓ {who}さんの返信に、曖昧な点があります。\n（原文）{text[:200]}\n曖昧な点：{'／'.join(p['ambiguous'])}\n"
+           f"私の読み取り：{p['company'] or 'AZ'} ← {names}")
+    if admin_uid:
+        msgd = {"type": "text", "text": msg}
+        if p["selected"] and not any("一覧にありません" in x or "特定できません" in x for x in p["ambiguous"]):
+            msgd["quickReply"] = quick_reply([f"施工店反映 承認 {rid}", f"施工店反映 見送り {rid}"])
+        else:
+            msgd["text"] += "\n（このままでは反映できません。大谷さんに聞き直すか、案件名と会社を教えてください）"
+        line_push(admin_uid, [msgd])
+    line_reply(reply, [{"type": "text", "text": "ありがとうございます。内容を確認してから反映します。"}])
+    return True
+
+
+def handle_share_reply_confirm(event: dict, closer: dict) -> bool:
+    """今川さんが、曖昧だった返信の読み取りを［反映する］［見送る］で確定する。"""
+    m = re.match(r"^施工店反映\s+(承認|見送り)\s+(\d+)$", event["message"]["text"].strip())
+    if not m:
+        return False
+    if not is_admin(closer):
+        return True
+    rows = sb("GET", f"deal_recordings?id=eq.{m.group(2)}&storage_path=eq.{SHARE_PENDING}&select=*") or []
+    if not rows or rows[0]["status"] != "share_pending":
+        line_reply(event["replyToken"], [{"type": "text", "text": "この確認は、すでに処理済みか、見つかりませんでした。"}])
+        return True
+    d = flow_data(rows[0])
+    if m.group(1) == "見送り":
+        sb("PATCH", f"deal_recordings?id=eq.{rows[0]['id']}", {"status": "share_skipped"})
+        line_reply(event["replyToken"], [{"type": "text", "text": "反映せずに見送りました。"}])
+        return True
+    try:
+        done = share_apply(d.get("assign") or [], d.get("company") or "AZ")
+    except Exception as e:  # noqa: BLE001
+        print(f"share confirm apply failed: {e}")
+        line_reply(event["replyToken"], [{"type": "text", "text": "Notionへの反映に失敗しました。もう一度お試しください。"}])
+        return True
+    sb("PATCH", f"deal_recordings?id=eq.{rows[0]['id']}", {"status": "share_applied"})
+    line_reply(event["replyToken"], [{"type": "text", "text": f"反映しました。施工店：{d.get('company') or 'AZ'} ← {'、'.join(done)}"}])
+    return True
+
+
 def line_push(to: str, messages: list) -> None:
     if _DEFER_PUSH:   # 深夜に今川さんが答えた回答は、メモを書いた本人へも朝6:00以降に送る
         sb("POST", "deal_recordings", {"line_user_id": to, "storage_path": "deferred_push", "status": "deferred_pending",
@@ -3851,7 +3985,7 @@ def handle_new_menu(event: dict, closer: dict) -> bool:
             or handle_trouble(event, closer) or handle_homework(event, closer) or handle_talk_phase(event, closer)
             or handle_build_done(event, closer) or handle_postcheck_button(event, closer) or handle_postcheck_date(event, closer)
             or handle_followup_button(event, closer) or handle_safie_button(event, closer) or handle_safie_comment(event, closer) or handle_hold_result(event, closer) or handle_payment_button(event, closer) or handle_payment_date(event, closer)
-            or deferrable(handle_construction_digest)(event, closer) or deferrable(handle_group_register)(event, closer)
+            or deferrable(handle_construction_digest)(event, closer) or handle_share_reply_confirm(event, closer) or deferrable(handle_group_register)(event, closer)
             or deferrable(handle_group_proposal)(event, closer))
 
 
@@ -5264,6 +5398,8 @@ def handle_event(event: dict):
     if handle_profile_flow(event, closer):
         return   # 登録直後のフルネーム・読みの質問
     if closer.get("role") == "construction":   # 施工担当は、夜のまとめを受け取るだけ（ほかの機能は使わない）
+        if event.get("message", {}).get("type") == "text" and handle_share_reply(event, closer):   # 共有した新規依頼への「AZに振る案件」の返信
+            return
         line_reply(event["replyToken"], welcome_messages or [{"type": "text", "text": "施工担当として登録済みです。毎晩、その日に更新された施工案件のまとめが、このトークに届きます。"}])
         return
     if welcome_messages and is_first_contact:

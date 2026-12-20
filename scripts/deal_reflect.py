@@ -23,7 +23,7 @@ from monthly_budget_floor import notion, prop_text, query_all  # noqa: E402
 DEAL_DS = "8958bbaf-2c24-4e94-97b2-4c801e60cb37"
 BUDGET_DS = "b1809b1a-e82d-4032-ac86-a32d165d475d"
 V = "2025-09-03"
-RESULTS = ("契約", "保留", "失注", "クーリングオフ", "審査落ち", "キャンセル", "AC")
+RESULTS = ("契約", "保留", "失注", "リスケ", "クーリングオフ", "審査落ち", "キャンセル", "AC")
 CANCELLED = ("クーリングオフ", "審査落ち")
 LOOKBACK_DAYS = 45
 JST = dt.timezone(dt.timedelta(hours=9))
@@ -112,6 +112,9 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
             if res in ("要確認", "結果なし") or dl.get("note"):
                 todo.append(f"{cust or '?'}：{'結果が書かれていません' if res == '結果なし' else '結果が読み取れません'}")
             continue
+        resched = res == "リスケ"
+        if resched:   # リスケ＝商談できず日を改める。結果は「商談予定」に戻し、再訪日は「再訪予定」に残す（2026-12-21 今川さん指示）
+            res = "商談予定"
         if cust in ("不明", "?", "") or "不明" in cust:
             todo.append(f"お客様名が読み取れない報告があります（{res}・クローザー{dl.get('closer') or '不明'}）")
             continue
@@ -137,7 +140,7 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
             old = prop_text(row, "結果")
             props: dict = {}
             line = []
-            allowed = ((old in ("", "商談予定", "保留", "失注", "AC") and res not in CANCELLED) or (old == "契約" and res in CANCELLED))   # 古い報告の再投稿で結果が逆戻りしないように
+            allowed = ((old in ("", "商談予定", "保留", "失注", "AC") and res not in CANCELLED and not (resched and old not in ("", "商談予定", "保留"))) or (old == "契約" and res in CANCELLED))   # 古い報告の再投稿で結果が逆戻りしないように
             if old != res and allowed:
                 props["結果"] = {"status": {"name": res}}
                 hist = prop_text(row, "結果履歴")
@@ -148,7 +151,8 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
                         span = f"（保留から約{(day - d0).days}日）"
                     except ValueError:
                         pass
-                props["結果履歴"] = {"rich_text": rt((hist + "\n" if hist else "") + f"{day.isoformat()} {('保留→' + res) if old == '保留' else res}{span}（商談報告グループ）")}
+                shown = "リスケ" if resched else res
+                props["結果履歴"] = {"rich_text": rt((hist + "\n" if hist else "") + f"{day.isoformat()} {('保留→' + shown) if old == '保留' else shown}{span}（商談報告グループ）")}
                 line.append(f"結果 {old or '未設定'}→{res}")
                 if old == "商談予定":   # 日程調整中で「商談予定」にしていた案件は、実際に商談した日に商談日時を直す（実績DBの集計日がずれないように）
                     props["商談日時"] = {"date": {"start": day.isoformat()}}
@@ -165,6 +169,9 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
                     y = day.year + (1 if int(m.group(1)) < day.month - 6 else 0)
                     props["工事予定日"] = {"date": {"start": f"{y}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"}}
                     line.append(f"工事予定日 {m.group(1)}/{m.group(2)}")
+            if dl.get("revisit") and dl["revisit"] != prop_text(row, "再訪予定"):
+                props["再訪予定"] = {"rich_text": rt(str(dl["revisit"])[:200])}
+                line.append(f"再訪予定 {dl['revisit']}")
             if old != res and not allowed:
                 todo.append(f"{cust}（{closer}）：Notionは「{old}」、報告は「{res}」。逆戻りになるため反映していません")
             if props:
@@ -184,9 +191,11 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
             "商談日時": {"date": {"start": dt_start}},
             "結果": {"status": {"name": res}},
             "クローザー": {"select": {"name": closer}},
-            "結果履歴": {"rich_text": rt(f"{day.isoformat()} {res}（商談報告グループ）")},
+            "結果履歴": {"rich_text": rt(f"{day.isoformat()} {'リスケ' if resched else res}（商談報告グループ）")},
             "初回登録時_保留": {"checkbox": res == "保留"},
         }
+        if dl.get("revisit"):
+            props["再訪予定"] = {"rich_text": rt(str(dl["revisit"])[:200])}
         if appo:
             props["アポインター"] = {"select": {"name": appo}}
         ag = agency_of(closer)
