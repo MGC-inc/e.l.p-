@@ -292,7 +292,7 @@ def action_block(text):
 
 ISSUES = {}   # 個人スライドで出した「最優先の改善項目」を集めて、botの宣言登録で本人に見せる（weekly_issues.json）
 # 代理店の並び＝参入順（今川さん指示 2026-12-16。従業員.md の代理店メンバー表の並びに合わせた。違うときはここを直す）。表にない代理店は最後
-AGENCY_ORDER = ["自社E.L.P", "ピタサチ", "チーム虎春", "wanny", "TRYGROUP", "VIZZ", "ネクアス", "株式会社未来VISION", "NoMax株式会社", "REVRA Group"]
+AGENCY_ORDER = ["自社E.L.P", "ピタサチ", "チーム虎春", "wanny", "TRYGROUP", "VIZZ", "ネクアス", "株式会社未来VISION", "NoMax株式会社", "REVRA Group", "WANTT"]
 
 
 def agency_rank(a):
