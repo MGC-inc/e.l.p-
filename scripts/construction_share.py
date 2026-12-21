@@ -52,8 +52,12 @@ def build_texts(spec: dict) -> list[str]:
             t.append(f"・契約：{c['contract']} → クーリングオフ：{c['co']}")
             t.append(f"・施工予定だった日時：{c['plan']}")
             t.append(f"・商材：{c['items']}")
+            if c.get("map"):
+                t.append(f"・地図：{c['map']}")
             t.append("")
         out.append("\n".join(t).rstrip())
+    if spec.get("intro") and out:
+        out[0] = spec["intro"] + "\n\n" + out[0]
     return out
 
 
