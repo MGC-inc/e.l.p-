@@ -24,7 +24,8 @@ from monthly_budget_floor import NOTION_VERSION_V2, notion, prop_text, query_all
 
 PERF_DB = "f11afda4-a39d-4139-8e12-817d3f70267b"
 BUDGET_DB = "b1809b1a-e82d-4032-ac86-a32d165d475d"
-AGENCY_ORDER = ["ピタサチ", "wanny", "ネクアス", "TRYGROUP", "未来VISION", "VIZZ", "REVRA Group", "チーム虎春"]
+AGENCY_ORDER = ["ピタサチ", "wanny", "ネクアス", "TRYGROUP", "未来VISION", "VIZZ", "REVRA Group", "チーム虎春", "NoMax", "meilo", "WANTT", "自社E.L.P"]
+DEAL_DB = "8958bbaf-2c24-4e94-97b2-4c801e60cb37"
 ALIAS = {"株式会社未来VISION": "未来VISION", "未来VISION株式会社": "未来VISION", "NoMax株式会社": "NoMax", "株式会社meilo": "meilo", "自社E.L.P": "自社E.L.P"}
 EXTRA_AGENCY = {"瓜生": "WANTT", "大島": "WANTT", "河野": "WANTT", "山川": "TRYGROUP"}
 APO_UNIT = 7.5   # 1アポ＝7.5万円（朝のカードと同じ）
@@ -60,6 +61,26 @@ def fetch(period_start, period_end, month_start):
         if w:
             budget[w] = {"agency": prop_text(p, "代理店"), "budget": (p["properties"].get("予算（万円）") or {}).get("number") or 0}
     return perf, budget
+
+
+def fetch_deals(ps, pe):
+    """期間の商談を1件ずつ。有効商談かどうか（片面・ケツアリは無効）も判定する。"""
+    rows = query_all(f"/data_sources/{DEAL_DB}/query", {"and": [
+        {"property": "商談日時", "date": {"on_or_after": ps.isoformat()}},
+        {"property": "商談日時", "date": {"on_or_before": pe.isoformat()}}]}, NOTION_VERSION_V2)
+    out = []
+    for p in rows:
+        res = ((p["properties"].get("結果") or {}).get("status") or {}).get("name", "")
+        if res in ("", "商談予定", "AC"):
+            continue
+        d = (((p["properties"].get("商談日時") or {}).get("date")) or {}).get("start", "")[:10]
+        memo = prop_text(p, "備考")
+        inv_f = formula_str(p, "片面・ケツアリ")
+        kind = "ケツアリ" if ("ケツアリ" in memo or "ケツアリ" in inv_f) else ("片面" if ("片面" in memo or "片面" in inv_f) else "")
+        closer, appo = prop_text(p, "クローザー"), prop_text(p, "アポインター")
+        why = (prop_text(p, "ネック・保留理由") or memo).replace("\n", " ")
+        out.append({"date": dt.date.fromisoformat(d), "cust": prop_text(p, "お客様名"), "closer": closer, "creator": appo or closer, "res": res, "invalid": kind, "why": why})
+    return out
 
 
 def agency_name(who, budget, perf_agency):
@@ -163,6 +184,7 @@ def kpi(fig, x, y, w, h, label, value, sub="", color=S.NAVY):
 def build(ps, pe, month_end, out):
     ms = ps.replace(day=1)
     perf, budget = fetch(ps, pe, ms)
+    deals = fetch_deals(ps, pe)
     ag_of = {}
     for r in perf:
         ag_of.setdefault(r["who"], agency_name(r["who"], budget, r["agency"]))
@@ -251,21 +273,22 @@ def build(ps, pe, month_end, out):
         for i, (a, b, c) in enumerate(tiles):
             kpi(fig, 0.035 + i * 0.1585, 0.72, 0.15, 0.14, a, b, c)
         rows = []
-        for a in AGENCY_ORDER + ["その他"]:
-            members = [p for p in P.values() if (p["ag"] == a if a != "その他" else p["ag"] not in AGENCY_ORDER)]
+        for a in AGENCY_ORDER:
+            members = [p for p in P.values() if p["ag"] == a]
             if not members:
                 continue
-            Wa = agg([r for r in week if (ag_of.get(r["who"]) == a if a != "その他" else ag_of.get(r["who"]) not in AGENCY_ORDER)])
+            Wa = agg([r for r in week if ag_of.get(r["who"]) == a])
             bud = sum(p["bud"] for p in members)
             net = sum(p["M"]["net"] for p in members)
             rem = max(bud - net, 0)
             rate = net / bud if bud else None
             col = S.GREEN if rate and rate >= 0.8 else (S.RED if rate is not None and rate < 0.5 else S.INK)
-            rows.append([(a, S.INK, True), man(Wa["net"]), f"{Wa['アポ数']:.0f}", f"{Wa['meets']:.0f}", pct(Wa["rate"]), man(bud), man(net), (pct(rate), col, True), man(rem),
+            ad = [d for d in deals if ag_of.get(d["creator"]) == a]
+            rows.append([(a, S.INK, True), man(Wa["net"]), f"{Wa['アポ数']:.0f}", f"{len(ad)}（有効{sum(1 for d in ad if not d['invalid'])}）", f"{Wa['meets']:.0f}", pct(Wa["rate"]), man(bud), man(net), (pct(rate), col, True), man(rem),
                          man(rem / nleft if nleft else 0)])
-        table(fig, 0.035, 0.66, [1.5, 1.1, 0.8, 0.8, 0.9, 1.1, 1.1, 1.0, 1.1, 1.2],
-              ["代理店", "今週売上", "アポ", "商談", "契約率", "月予算", "月実績", "達成率", "残り", "残り/稼働日"], rows, rowh=0.052, fs=12)
-        fig.text(0.035, 0.115, "「その他」＝NoMax・meilo・WANTT・自社E.L.P。契約率＝契約が残った件数÷商談数（クーリングオフ・審査落ちは除く）。商談はクローザーとして打った数", fontsize=9.5, color=S.SUB)
+        table(fig, 0.035, 0.66, [1.4, 1.0, 0.7, 1.5, 0.7, 0.8, 1.0, 1.0, 0.9, 1.0, 1.1],
+              ["代理店", "今週売上", "アポ", "商談作成（有効）", "商談(ク)", "契約率", "月予算", "月実績", "達成率", "残り", "残り/稼働日"], rows, rowh=0.043, fs=11)
+        fig.text(0.035, 0.07, "商談作成＝アポインター（自アポはクローザー）が作った商談。有効＝片面・ケツアリを除く。商談(ク)＝クローザーとして打った数。契約率＝残った契約÷商談数", fontsize=9.5, color=S.SUB)
         S.save(pdf, fig)
 
         # 予実とラスト1週（代理店ごとの必要数）
@@ -329,6 +352,27 @@ def build(ps, pe, month_end, out):
             fig.text(0.05, 0.255, "ラスト1週（残り稼働日%d日）に必要な数字" % nleft, fontsize=13, color=S.NAVY, fontweight="bold")
             fig.text(0.05, 0.22, f"残り {man(rem)}（{man(rem / nleft if nleft else 0)}/日）　→　クローザー合計で契約あと{need_c}件、アポインター合計でアポあと{need_a}件（1日あたり{need_a / nleft:.1f}件）" if nleft else "", fontsize=12.5)
             fig.text(0.05, 0.17, "個人ごとの必要数は、このあとの「個人の評価」ページに載せています", fontsize=11, color=S.SUB)
+            S.save(pdf, fig)
+
+            # 1.5) 商談作成数と有効性
+            ad = [d for d in deals if ag_of.get(d["creator"]) == a]
+            inval = [d for d in ad if d["invalid"]]
+            fig = S.slide(None, f"{a}｜作った商談と有効性", f"{ps.month}/{ps.day}〜{pe.month}/{pe.day}　有効商談＝片面・ケツアリを除く", nxt())
+            nv = len(ad) - len(inval)
+            for i, (x, y, z, c) in enumerate([("作った商談", f"{len(ad)}件", "アポインターとして商談につなげた数", S.NAVY), ("有効商談", f"{nv}件", f"有効率 {pct(nv / len(ad) if ad else None)}", S.GREEN),
+                                              ("無効商談", f"{len(inval)}件", "片面・ケツアリ", S.RED if inval else S.SUB)]):
+                kpi(fig, 0.035 + i * 0.3, 0.745, 0.285, 0.14, x, y, z, c)
+            crow = defaultdict(lambda: [0, 0, 0])
+            for d in ad:
+                crow[d["creator"]][0] += 1
+                crow[d["creator"]][1 if not d["invalid"] else 2] += 1
+            rows = [[(w, S.INK, True), f"{v[0]}件", f"{v[1]}件", (f"{v[2]}件", S.RED if v[2] else S.INK, v[2] > 0)] for w, v in sorted(crow.items(), key=lambda kv: -kv[1][0])]
+            table(fig, 0.035, 0.70, [1.2, 0.8, 0.8, 0.8], ["作った人", "作成", "有効", "無効"], rows or [["（なし）", "", "", ""]], rowh=0.045, fs=11.5, width=0.36)
+            fig.text(0.44, 0.70, "無効だった商談の詳細（結果と理由）", fontsize=12.5, color=S.RED, fontweight="bold")
+            irows = [[f"{d['date'].month}/{d['date'].day}", d["cust"], f"{d['creator']}→{d['closer']}", d["invalid"], d["res"], (d["why"][:25] + ("…" if len(d["why"]) > 25 else ""))] for d in inval[:9]]
+            table(fig, 0.44, 0.665, [0.6, 1.1, 1.3, 0.8, 0.7, 2.6], ["日", "お客様", "作成→クロ", "種別", "結果", "詳細"], irows or [["無効な商談はありませんでした", "", "", "", "", ""]], rowh=0.052, fs=9.5, hfs=9, width=0.525)
+            if len(inval) > 9:
+                fig.text(0.44, 0.13, f"ほか{len(inval) - 9}件", fontsize=10, color=S.SUB)
             S.save(pdf, fig)
 
             # 2) 代理店の評価
@@ -406,10 +450,12 @@ def build(ps, pe, month_end, out):
                         note = f"強み：{cand[-1][1]}（平均より{cand[-1][0] * 100:+.0f}%）"
                     else:
                         note = "平均並み"
+                    mk = [d for d in deals if d["creator"] == p["who"]]
+                    wk = wk + f"・作成{len(mk)}(有効{sum(1 for d in mk if not d['invalid'])})"
                     rows.append([(f"{p['who']}（{role}）", S.INK, True), wk, cmp_txt, f"{man(p['M']['net'])}/{man(p['bud'])}", pct(p['M']['net'] / p['bud'] if p['bud'] else None),
                                  man(p["rem"]), need, (lab, lcol, True), (note, S.INK, False)])
-                table(fig, 0.035, 0.83, [1.15, 1.9, 2.1, 1.35, 0.6, 0.65, 0.95, 1.05, 2.1],
-                      ["名前（ク/ア）", "今週", "全社平均との差", "月実績/予算", "達成", "残り", "ラスト必要", "評価", "ひとこと"], rows, rowh=0.085, fs=9.5, hfs=9)
+                table(fig, 0.035, 0.83, [1.15, 2.4, 2.0, 1.3, 0.6, 0.6, 0.9, 1.0, 1.9],
+                      ["名前（ク/ア）", "今週（作成＝作った商談）", "全社平均との差", "月実績/予算", "達成", "残り", "ラスト必要", "評価", "ひとこと"], rows, rowh=0.085, fs=9.5, hfs=9)
                 fig.text(0.035, 0.115, f"ラスト必要＝残り稼働{nleft}日で必要な件数（クローザー＝契約件数、アポインター＝アポ数。1日あたりは÷{nleft}）。▲＝全社平均より10%以上良い、▼＝10%以上悪い", fontsize=9.5, color=S.SUB)
                 S.save(pdf, fig)
     print("出力:", out, "ページ数:", n[0])
