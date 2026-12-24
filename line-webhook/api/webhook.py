@@ -2111,8 +2111,8 @@ APO_REG_WHO = ["奥様", "旦那様", "ご夫婦", "その他"]
 APO_REG_AGES = ["20代", "30代", "40代", "50代", "60代", "70代以上"]
 APO_REG_BUILT = ["新築〜5年", "5〜10年", "10〜20年", "20〜30年", "30年以上", "不明"]
 APO_REG_BOILER = ["エコキュート", "エコジョーズ（都市ガス）", "エコジョーズ（プロパン）", "それ以外", "不明"]
-# 給湯器の答え → (Notionの「給湯器」, Notionの「エネルギー」)
-APO_REG_BOILER_MAP = {"エコキュート": (["エコキュート"], "オール電化"), "エコジョーズ（都市ガス）": (["エコジョーズ"], "都市ガス"),
+# 給湯器の答え → (Notionの「給湯器」, Notionの「エネルギー」)。エコキュートはコンロがガスの可能性があるので、エネルギーは決めない
+APO_REG_BOILER_MAP = {"エコキュート": (["エコキュート"], ""), "エコジョーズ（都市ガス）": (["エコジョーズ"], "都市ガス"),
                       "エコジョーズ（プロパン）": (["エコジョーズ"], "プロパンガス")}
 APO_REG_JST = timezone(timedelta(hours=9))
 
@@ -2201,8 +2201,8 @@ def handle_apo_register(event: dict, closer: dict) -> bool:
     if closer.get("closer_name") != ADMIN_NAME:
         return False
     uid, reply, text = event["source"]["userId"], event["replyToken"], event["message"]["text"].strip()
-    if text in (APO_EDIT_TRIGGER, DEAL_EDIT_TRIGGER):   # 編集のボタン（2026-12-24 今川さん指示。中身はこれから作る）
-        line_reply(reply, [{"type": "text", "text": f"【準備中】「{text}」はこれから作ります。\n過去の案件を探して、結果・日時・工事日などをボタンで直せるようにします。",
+    if text == APO_EDIT_TRIGGER:   # 中身はこれから作る
+        line_reply(reply, [{"type": "text", "text": f"【準備中】「{text}」はこれから作ります。\n過去の案件を探して、日時などをボタンで直せるようにします。",
                             "quickReply": quick_reply([APO_REG_TRIGGER])}])
         return True
     if text in (APO_REG_TRIGGER, "アポ登録"):
@@ -2290,6 +2290,223 @@ def handle_apo_register(event: dict, closer: dict) -> bool:
         flow_update(row, status="apo_reg_done")
         line_reply(reply, [{"type": "text", "text": f"登録しました（テスト）。\n{url}\n\nカレンダーへの反映は、まだしていません。続けて登録するときは「アポを登録」と送ってください。",
                             "quickReply": quick_reply([APO_REG_TRIGGER])}])
+        return True
+    return False
+
+
+DEAL_RESULTS = ["契約", "保留", "失注", "リスケ", "AC"]
+DEAL_PRODUCTS = ["浄水器のみ", "バブルのみ", "浄水器＋バブル", "保証のみ", "その他"]
+DEAL_PAYS = ["現金一括", "ローン", "月額", "その他"]
+
+
+def deal_res_open_rows(name: str) -> list[dict]:
+    """自分が関わった「商談予定」「保留」の案件（新しい順）。アポ登録した案件に、結果を紐づけるための一覧。"""
+    f = {"and": [{"or": [{"property": "結果", "status": {"equals": "商談予定"}}, {"property": "結果", "status": {"equals": "保留"}}]},
+                 {"or": [{"property": "アポインター", "select": {"equals": name}}, {"property": "クローザー", "select": {"equals": name}}]}]}
+    return notion_call("POST", f"databases/{DEAL_DATABASE_ID}/query", {"filter": f, "page_size": 10,
+                       "sorts": [{"property": "商談日時", "direction": "descending"}]}).get("results", [])
+
+
+def deal_res_label(row: dict) -> str:
+    nm = notion_title_text(row, "お客様名")
+    start = (((row.get("properties") or {}).get("商談日時") or {}).get("date") or {}).get("start") or ""
+    md = f"{int(start[5:7])}/{int(start[8:10])}" if len(start) >= 10 else ""
+    return f"{nm} {md}".strip()[:20]
+
+
+def deal_res_amount(text: str) -> tuple[float, int] | None:
+    """「150」「150万＋税」「165万税込」→（税抜の万円, 税込の円）。税込と書いてあれば税は足さない。"""
+    m = re.search(r"\d+(?:\.\d+)?", text.translate(str.maketrans("０１２３４５６７８９．", "0123456789.")))
+    if not m:
+        return None
+    v = float(m.group(0))
+    incl = "税込" in text
+    ex = v / 1.1 if incl else v
+    return ex, round((v if incl else v * 1.1) * 10000)
+
+
+def deal_res_summary(d: dict) -> str:
+    r = d["result"]
+    lines = [f"【商談結果の確認（テスト）】\n案件：{d['label']}\n結果：{r}"]
+    if r == "契約":
+        lines += [f"商材：{d['product']}", f"金額：{d['ex_man']:g}万（税抜）／{d['yen']:,}円（税込）", f"支払方法：{d['pay']}",
+                  f"工事希望：{d['w1_label']}" + (f"／第2 {d['w2_label']}" if d.get("w2_label") else ""), f"メモ：{d.get('memo') or 'なし'}"]
+    elif r == "保留":
+        lines += [f"再訪・連絡の予定：{d['revisit']}", f"保留の理由：{d['reason']}"]
+    elif r == "失注":
+        lines += [f"失注の理由：{d['reason']}"]
+    elif r == "リスケ":
+        lines += [f"新しい日時：{d['new_label']}"]
+    return "\n".join(lines)
+
+
+def deal_res_apply(d: dict, who: str) -> None:
+    """選んだ案件（アポ登録した行）に、結果を書き込む。結果履歴にも残す。"""
+    row = notion_call("GET", f"pages/{d['page_id']}")
+    today = datetime.now(APO_REG_JST).date()
+    r = d["result"]
+    hist = notion_richtext_plain(row, "結果履歴")
+    props: dict = {"クローザー": {"select": {"name": who}}}
+    if r == "リスケ":
+        props.update({"結果": {"status": {"name": "商談予定"}}, "商談日時": {"date": {"start": d["new_when"]}},
+                      "再訪予定": {"rich_text": rt(d["new_label"])}})
+        entry = f"{today.isoformat()} リスケ→{d['new_label']}（LINE登録）"
+        props.pop("クローザー")
+    else:
+        props["結果"] = {"status": {"name": r}}
+        entry = f"{today.isoformat()} {r}（LINE登録）"
+        if r == "契約":
+            props.update({"商材": {"multi_select": [{"name": d["product"]}]}, "売上金額": {"number": d["yen"]},
+                          "支払方法": {"select": {"name": d["pay"]}}, "契約日": {"date": {"start": today.isoformat()}},
+                          "工事予定日": {"date": {"start": d["w1"]}}})
+            note = notion_richtext_plain(row, "備考")
+            extra = (f"工事第2希望：{d['w2_label']}" if d.get("w2_label") else "") + (f"／メモ：{d['memo']}" if d.get("memo") else "")
+            if extra:
+                props["備考"] = {"rich_text": rt((note + "／" if note else "") + extra.strip("／"))}
+        elif r == "保留":
+            props.update({"再訪予定": {"rich_text": rt(d["revisit"])}, "ネック・保留理由": {"rich_text": rt(d["reason"])}, "初回登録時_保留": {"checkbox": True}})
+        elif r == "失注":
+            props["ネック・保留理由"] = {"rich_text": rt(d["reason"])}
+    props["結果履歴"] = {"rich_text": rt(((hist + "\n") if hist else "") + entry)}
+    notion_call("PATCH", f"pages/{d['page_id']}", {"properties": props})
+
+
+def handle_deal_result(event: dict, closer: dict) -> bool:
+    """商談案件編集：アポ登録した案件を選んで、結果（契約・保留・失注・リスケ・AC）を同じ行に登録する（2026-12-24 今川さん指示。今川さんだけで試す）。
+    契約書が未記入の契約は、運用ルールどおり保留として扱う。質問は全部「返信」なので通数に数えられない。"""
+    if closer.get("closer_name") != ADMIN_NAME:
+        return False
+    uid, reply, text = event["source"]["userId"], event["replyToken"], event["message"]["text"].strip()
+    who = closer.get("closer_name") or ADMIN_NAME
+    if text == DEAL_EDIT_TRIGGER:
+        rows = deal_res_open_rows(who)
+        if not rows:
+            line_reply(reply, [{"type": "text", "text": "結果を入れられる案件（商談予定・保留）が見つかりません。先に「アポ登録」で案件を登録してください。",
+                                "quickReply": quick_reply([APO_REG_TRIGGER])}])
+            return True
+        labels = [deal_res_label(r) for r in rows][:12]
+        flow_start(uid, "deal_res", "pick", {"rows": {lb: r["id"] for lb, r in zip(labels, rows)}})
+        line_reply(reply, [{"type": "text", "text": "結果を入れる案件を選んでください。（邸名を送って探してもOK）\nやめるときは「キャンセル」。",
+                            "quickReply": quick_reply(labels)}])
+        return True
+    row = flow_active(uid, "deal_res")
+    if not row:
+        return False
+    if row.get("expired"):
+        line_reply(reply, [{"type": "text", "text": "時間が空いたので、いったん閉じました。もう一度「商談案件編集」を押してください。"}])
+        return True
+    step, d = row.get("result"), flow_data(row)
+    if text == "キャンセル":
+        flow_update(row, status="deal_res_cancel")
+        line_reply(reply, [{"type": "text", "text": "商談結果の登録をやめました。"}])
+        return True
+    if len(text) > 300:
+        return False
+
+    def ask(next_step: str, msg: str, opts: list[str] | None = None) -> bool:
+        flow_update(row, step=next_step, data=d)
+        m = {"type": "text", "text": msg}
+        if opts:
+            m["quickReply"] = quick_reply(opts)
+        line_reply(reply, [m])
+        return True
+
+    today = datetime.now(APO_REG_JST).date()
+    if step == "pick":
+        rows_map = d.get("rows") or {}
+        pid = rows_map.get(text) or next((v for k, v in rows_map.items() if text.rstrip("邸") in k), None)
+        if not pid:
+            return ask("pick", "一覧から選ぶか、邸名を送ってください。", list(rows_map)[:12])
+        d["page_id"] = pid
+        d["label"] = next(k for k, v in rows_map.items() if v == pid)
+        d.pop("rows", None)
+        return ask("result", f"「{d['label']}」の結果は？\n（契約書が未記入の契約は「保留」にしてください）", DEAL_RESULTS)
+    if step == "result":
+        if text not in DEAL_RESULTS:
+            return ask("result", "結果をボタンから選んでください。", DEAL_RESULTS)
+        d["result"] = text
+        if text == "契約":
+            return ask("sign", "契約書は記入済みですか？", ["記入済み", "未記入（保留にする）"])
+        if text == "保留":
+            return ask("revisit", "いつ、どうやって連絡・再訪しますか？（例：12/25までに連絡、12/26 16時に再訪）")
+        if text == "失注":
+            return ask("reason", "失注の理由を一言で送ってください。")
+        if text == "リスケ":
+            return ask("new_when", "新しい日時を送ってください（例：12/27 10:00）。日時がまだ決まっていなければ「未定」。")
+        d["confirm"] = True
+        flow_update(row, step="confirm", data=d)
+        line_reply(reply, [{"type": "text", "text": deal_res_summary(d), "quickReply": quick_reply(["この内容で登録", "キャンセル"])}])
+        return True
+    if step == "sign":
+        if text.startswith("未記入"):
+            d["result"] = "保留"
+            return ask("revisit", "契約書が未記入のため保留で登録します。\nいつ、どうやって契約書の記入・再訪をしますか？（例：12/26 16時に再訪）")
+        d["signed"] = True
+        return ask("product", "商材は？", DEAL_PRODUCTS)
+    if step == "product":
+        d["product"] = text if text in DEAL_PRODUCTS else "その他"
+        return ask("amount", "金額を送ってください。（例：150 ＝150万円＋税。税込なら「165万税込」）")
+    if step == "amount":
+        a = deal_res_amount(text)
+        if not a:
+            return ask("amount", "金額が読み取れませんでした。例：150 ／ 165万税込")
+        d["ex_man"], d["yen"] = a
+        return ask("pay", "支払方法は？", DEAL_PAYS)
+    if step == "pay":
+        d["pay"] = text if text in DEAL_PAYS else "その他"
+        return ask("w1", "工事の第1希望の日時を送ってください（例：12/27 10:00）。")
+    if step == "w1":
+        dtm = parse_apo_datetime(text, today)
+        if not dtm:
+            return ask("w1", "日付と時刻が読み取れませんでした。例：12/27 10:00")
+        d["w1"], d["w1_label"] = dtm.isoformat(), f"{dtm.month}/{dtm.day} {dtm:%H:%M}"
+        return ask("w2", "第2希望の日時は？（なければ「なし」）", ["なし"])
+    if step == "w2":
+        if text != "なし":
+            dtm = parse_apo_datetime(text, today)
+            if not dtm:
+                return ask("w2", "日付と時刻が読み取れませんでした。例：12/28 10:00（なければ「なし」）", ["なし"])
+            d["w2_label"] = f"{dtm.month}/{dtm.day} {dtm:%H:%M}"
+        return ask("memo", "メモがあれば送ってください（なければ「なし」）。", ["なし"])
+    if step == "memo":
+        d["memo"] = "" if text == "なし" else text[:300]
+        flow_update(row, step="confirm", data=d)
+        line_reply(reply, [{"type": "text", "text": deal_res_summary(d), "quickReply": quick_reply(["この内容で登録", "キャンセル"])}])
+        return True
+    if step == "revisit":
+        d["revisit"] = text[:200]
+        return ask("reason", "保留の理由（ネック）を一言で送ってください。")
+    if step == "reason":
+        d["reason"] = text[:300]
+        flow_update(row, step="confirm", data=d)
+        line_reply(reply, [{"type": "text", "text": deal_res_summary(d), "quickReply": quick_reply(["この内容で登録", "キャンセル"])}])
+        return True
+    if step == "new_when":
+        if text == "未定":
+            d["new_when"], d["new_label"] = None, "日時未定"
+        else:
+            dtm = parse_apo_datetime(text, today)
+            if not dtm:
+                return ask("new_when", "日付と時刻が読み取れませんでした。例：12/27 10:00（未定なら「未定」）")
+            d["new_when"], d["new_label"] = dtm.isoformat(), f"{dtm.month}/{dtm.day} {dtm:%H:%M}"
+        flow_update(row, step="confirm", data=d)
+        line_reply(reply, [{"type": "text", "text": deal_res_summary(d), "quickReply": quick_reply(["この内容で登録", "キャンセル"])}])
+        return True
+    if step == "confirm":
+        if text != "この内容で登録":
+            line_reply(reply, [{"type": "text", "text": "「この内容で登録」か「キャンセル」を選んでください。", "quickReply": quick_reply(["この内容で登録", "キャンセル"])}])
+            return True
+        try:
+            if d["result"] == "リスケ" and not d.get("new_when"):
+                d["new_when"] = None
+            deal_res_apply(d, who)
+        except Exception as e:  # noqa: BLE001
+            print(f"deal_res apply failed: {e}")
+            line_reply(reply, [{"type": "text", "text": "登録に失敗しました。もう一度「この内容で登録」を押してください。", "quickReply": quick_reply(["この内容で登録", "キャンセル"])}])
+            return True
+        flow_update(row, status="deal_res_done")
+        line_reply(reply, [{"type": "text", "text": f"登録しました（テスト）。\n「{d['label']}」を {d['result']} にしました。アポ登録した同じ行に結果が入っています。",
+                            "quickReply": quick_reply([DEAL_EDIT_TRIGGER, APO_REG_TRIGGER])}])
         return True
     return False
 
@@ -4209,7 +4426,7 @@ def handle_new_menu(event: dict, closer: dict) -> bool:
             print(f"menu handler error ({text}): {e}")
             line_reply(event["replyToken"], [{"type": "text", "text": "一時的に取得できませんでした。少し待ってからもう一度お試しください。"}])
         return True
-    return (deferrable(handle_admin_answer)(event, closer) or handle_share_consent(event, closer) or handle_homework_check(event, closer) or handle_newyear(event, closer) or handle_apo_register(event, closer)
+    return (deferrable(handle_admin_answer)(event, closer) or handle_share_consent(event, closer) or handle_homework_check(event, closer) or handle_newyear(event, closer) or handle_apo_register(event, closer) or handle_deal_result(event, closer)
             or handle_trouble(event, closer) or handle_homework(event, closer) or handle_talk_phase(event, closer)
             or handle_build_done(event, closer) or handle_postcheck_button(event, closer) or handle_postcheck_date(event, closer)
             or handle_followup_button(event, closer) or handle_safie_button(event, closer) or handle_safie_comment(event, closer) or handle_hold_result(event, closer) or handle_payment_button(event, closer) or handle_payment_date(event, closer)
