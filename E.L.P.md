@@ -50,6 +50,7 @@
 | 毎朝の「今日の任された数字」カード（稼働日にLINEで各メンバーへ送る）を変えたい・確認したい | [scripts/daily_mission.py](./scripts/daily_mission.py)（冒頭の説明を参照）と [.github/workflows/daily-mission.yml](./.github/workflows/daily-mission.yml)。設計の考え方は [商談分析運用.md](./商談分析運用.md) の「毎朝の任された数字カード」 |
 | 資料PDFを登録済み全員へLINEで一斉配信したい（Supabase weekly-pdcaに上げた公開URLを渡す） | [scripts/broadcast_pdf.py](./scripts/broadcast_pdf.py) |
 | LINE報告とNotionの食い違いの自動点検（毎晩22時の処理の最後に自動実行。例外は tools/shuuji/audit_ignore.txt） | [scripts/report_audit.py](./scripts/report_audit.py)（実績DBの結果列の同期は [scripts/perf_from_deals.py](./scripts/perf_from_deals.py) `--overwrite`。呼び出しは [scripts/report_digest.py](./scripts/report_digest.py) の post_apply） |
+| 新しいリッチメニュー（アポ登録／アポ案件編集／商談案件編集）を今川さんだけで試したい・元に戻したい | [scripts/new_menu_test.py](./scripts/new_menu_test.py)（元に戻すのは scripts/admin_richmenu.py） |
 | 文面（テキストファイル）を営業メンバー全員にLINEで一斉配信したい（年末の「休み中のひとこと」・元日の挨拶＋新年の抱負ボタン。`--to-admin`でテスト） | [scripts/broadcast_text.py](./scripts/broadcast_text.py)・[tools/shuuji/holiday/](./tools/shuuji/holiday/) |
 | 文面（テキストファイル）をLINEで1通送りたい（まず今川さんだけにテスト、確認後に --to 名前 --confirm で本番） | [scripts/send_text.py](./scripts/send_text.py) |
 | 代理店中心の週次MT資料（期間指定。全社→代理店ごとに数字・評価・個人評価・予実とラスト1週の必要数）を作りたい（配信はしない） | [tools/shuuji/build_agency_deck.py](./tools/shuuji/build_agency_deck.py)（`python tools/shuuji/build_agency_deck.py 開始日 終了日 出力.pdf --month-end 月末`） |

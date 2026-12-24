@@ -2104,6 +2104,8 @@ def handle_newyear(event: dict, closer: dict) -> bool:
 
 
 APO_REG_TRIGGER = "アポを登録"
+APO_EDIT_TRIGGER = "アポ案件編集"
+DEAL_EDIT_TRIGGER = "商談案件編集"
 APO_REG_HOOKS = ["キッチン", "お風呂", "洗面所", "トイレ", "その他"]
 APO_REG_WHO = ["奥様", "旦那様", "ご夫婦"]
 APO_REG_AGES = ["20代", "30代", "40代", "50代", "60代", "70代以上"]
@@ -2193,6 +2195,10 @@ def handle_apo_register(event: dict, closer: dict) -> bool:
     if closer.get("closer_name") != ADMIN_NAME:
         return False
     uid, reply, text = event["source"]["userId"], event["replyToken"], event["message"]["text"].strip()
+    if text in (APO_EDIT_TRIGGER, DEAL_EDIT_TRIGGER):   # 編集のボタン（2026-12-24 今川さん指示。中身はこれから作る）
+        line_reply(reply, [{"type": "text", "text": f"【準備中】「{text}」はこれから作ります。\n過去の案件を探して、結果・日時・工事日などをボタンで直せるようにします。",
+                            "quickReply": quick_reply([APO_REG_TRIGGER])}])
+        return True
     if text in (APO_REG_TRIGGER, "アポ登録"):
         flow_start(uid, "apo_reg", "name", {})
         line_reply(reply, [{"type": "text", "text": "【テスト】アポ登録を始めます。\n邸名を送ってください（例：田中邸）。\nやめるときは「キャンセル」と送ってください。"}])
