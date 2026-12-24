@@ -1438,7 +1438,7 @@ MENU_TEXTS = {GOAL_BUTTON_TEXT, KPI_BUTTON_TEXT, ANALYSIS_BUTTON_TEXT, STATUS_DE
               POST_CONTRACT_TEXT, CLOSER_MT_TEXT, SELF_REVIEW_TEXT, HW_TRIGGER, AP_VIEW_TEXT, FOLLOW_MENU_TEXT, PAY_MENU_TEXT}
 FLOW_EXPIRE_MINUTES = 60
 # 宣言の登録は、途中で手が止まっても続きから再開できるよう長めにする（2026-11-05 今川さん指示）
-FLOW_EXPIRE_MINUTES_BY_KIND = {"homework": 12 * 60, "postcheck": 3 * 60}
+FLOW_EXPIRE_MINUTES_BY_KIND = {"homework": 12 * 60, "postcheck": 3 * 60, "newyear": 12 * 60}
 TROUBLE_DB = "406da094-9999-81ca-ab25-ff9f1b7933f5"   # 🆘 困ったメモ
 TALK_DB = "406da094-9999-81e7-8615-d19651c1f165"     # 🗣 うまくいったトーク集（scripts/talk_share_sync.py が作る）
 LEARN_DB = "1390f330-7195-4624-a22f-a2af7361e179"     # 📚 学び・共有ログDB
@@ -2064,6 +2064,43 @@ def _gemini_json(model: str, key: str, body: bytes):
             print(f"homework parse error ({model}): {e}")
             return None
     return False
+
+
+NY_TRIGGER = "新年の抱負を送る"          # 元日の挨拶（scripts/broadcast_text.py）のボタン
+NY_UNTIL = date(2027, 1, 15)             # この日まで、抱負の返信を受け付ける
+
+
+def handle_newyear(event: dict, closer: dict) -> bool:
+    """新年の抱負の返信を受け取って保存する（2026-12-24 今川さん指示）。
+    保存先は deal_recordings（storage_path=newyear_goal）。Notion「🎍 新年の抱負 2027」への登録は、今川さんのセッション側が取り込む
+    （Notion連携のトークンはこのDBに権限が無いため）。ボタン→次の1通、または「抱負」で始まる1通を受け付ける。"""
+    uid, reply, text = event["source"]["userId"], event["replyToken"], event["message"]["text"].strip()
+    if datetime.now(timezone(timedelta(hours=9))).date() > NY_UNTIL:
+        return False
+    name = closer.get("closer_name") or ""
+    goal = None
+    if text == NY_TRIGGER:
+        flow_start(uid, "newyear", "text", {})
+        line_reply(reply, [{"type": "text", "text": "新年の抱負を、そのまま1通で送ってください。（今年こうなりたい、これをやる、など自由に）"}])
+        return True
+    row = flow_active(uid, "newyear")
+    if row and not row.get("expired") and len(text) <= 600 and text not in MENU_TEXTS:
+        goal = text
+        flow_update(row, status="newyear_done")
+    elif text.startswith("抱負") and len(text) > 4:
+        goal = text.lstrip("抱負").lstrip("：:　 \n")[:600] or text
+    if not goal:
+        return False
+    sb("POST", "deal_recordings", {"line_user_id": uid, "storage_path": "newyear_goal", "status": "saved", "result": "pending_notion",
+                                  "customer_name": json.dumps({"name": name, "goal": goal}, ensure_ascii=False)})
+    line_reply(reply, [{"type": "text", "text": f"{name}さんの新年の抱負、受け取りました。登録しました。\n\n「{goal[:200]}」\n\n今年もよろしくお願いいたします。"}])
+    try:
+        admin = sb("GET", f"closer_line_users?closer_name=eq.{urllib.parse.quote(ADMIN_NAME)}&select=line_user_id") or []
+        if admin and name != ADMIN_NAME:
+            line_push(admin[0]["line_user_id"], [{"type": "text", "text": f"🎍 {name}さんの新年の抱負\n{goal[:300]}"}])
+    except Exception as e:  # noqa: BLE001
+        print(f"newyear admin notify failed: {e}")
+    return True
 
 
 def handle_homework_text(event: dict, closer: dict) -> bool:
@@ -3981,7 +4018,7 @@ def handle_new_menu(event: dict, closer: dict) -> bool:
             print(f"menu handler error ({text}): {e}")
             line_reply(event["replyToken"], [{"type": "text", "text": "一時的に取得できませんでした。少し待ってからもう一度お試しください。"}])
         return True
-    return (deferrable(handle_admin_answer)(event, closer) or handle_share_consent(event, closer) or handle_homework_check(event, closer)
+    return (deferrable(handle_admin_answer)(event, closer) or handle_share_consent(event, closer) or handle_homework_check(event, closer) or handle_newyear(event, closer)
             or handle_trouble(event, closer) or handle_homework(event, closer) or handle_talk_phase(event, closer)
             or handle_build_done(event, closer) or handle_postcheck_button(event, closer) or handle_postcheck_date(event, closer)
             or handle_followup_button(event, closer) or handle_safie_button(event, closer) or handle_safie_comment(event, closer) or handle_hold_result(event, closer) or handle_payment_button(event, closer) or handle_payment_date(event, closer)
