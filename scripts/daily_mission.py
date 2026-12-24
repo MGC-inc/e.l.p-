@@ -100,8 +100,20 @@ LINES = [
 ]
 
 
+BREAK_START, BREAK_END = dt.date(2026, 12, 28), dt.date(2027, 1, 5)   # 年末年始の休み（12/27が年内の最終稼働日、1/6から再開。2026-12-24 今川さん指示）
+NEXT_START = dt.date(2027, 1, 6)
+CAP_RATIO = 1.3        # 今日の必達の上限＝直近30日の1日平均アポ × 1.3（2026-12-24 今川さん指示。できる範囲の目標にする）
+YEAR_END_NOTICE_DAYS = 5   # 月の最終稼働日まで何稼働日になったら、来月に向けた仕込みのカードを付けるか
+
+
+def in_break(d: dt.date) -> bool:
+    return BREAK_START <= d <= BREAK_END
+
+
 def is_workday(d: dt.date) -> bool:
-    """水〜日と、祝日の月火。"""
+    """水〜日と、祝日の月火。年末年始の休みは除く。"""
+    if in_break(d):
+        return False
     if d.weekday() >= 2:
         return True
     return bool(jpholiday and jpholiday.is_holiday(d))
@@ -239,7 +251,9 @@ PRAISE_HEADLINES = [
 
 
 def is_sales_day(d: dt.date) -> bool:
-    """売上（商談）が立つ日＝土日と祝日。"""
+    """売上（商談）が立つ日＝土日と祝日（年末年始の休みを除く）。"""
+    if in_break(d):
+        return False
     return d.weekday() >= 5 or bool(jpholiday and jpholiday.is_holiday(d))
 
 
@@ -303,6 +317,14 @@ def build_mission(page: dict, today: dt.date, days: list[dt.date], by_day: dict,
         if n_meet:
             note = f"今日は商談{n_meet}件。商談に集中する分、アポ目標を調整"
     today_target = max(1, math.ceil(base * factor)) if base else 0
+    # 今日の必達の上限＝直近30日の1日平均アポ×1.3（平均が0の人・履歴がない人は上限なし）
+    hist = (team.get("hist") or {}).get(name, {})
+    h_days = [d for d, v in hist.items() if v.get("出勤") or v.get("アポ数") or v.get("訪問数")]
+    avg30 = (sum(hist[d].get("アポ数", 0) for d in h_days) / len(h_days)) if h_days else 0
+    cap = max(1, math.ceil(avg30 * CAP_RATIO)) if avg30 > 0 else (1 if h_days else 3)   # 履歴なしの新人は3件、稼働しているのにアポ0の人は1件
+    capped = bool(cap and today_target > cap)
+    if capped:
+        today_target = cap
 
     # 稼働して（出勤して）アポ0件の日が何日続いているか（出勤していない日は数えず、途切れさせない）
     zero_streak = 0
@@ -312,7 +334,7 @@ def build_mission(page: dict, today: dt.date, days: list[dt.date], by_day: dict,
         zero_streak += 1
     fierce = role == "アポインター" and zero_streak >= ZERO_STREAK_FOR_ONE
     if role == "アポインター":
-        today_target = 1 if fierce else max(APPOINTER_MIN, today_target)
+        today_target = 1 if fierce else max(1 if capped else APPOINTER_MIN, today_target)
     big_ahead = (not fierce) and done >= target * BIG_AHEAD_RATIO and gap >= 2
 
     forecast = round(done + avg_w * max(0, left - (1 if today in worked else 0))) if worked else None  # 稼働日の平均ペースで残りを走った場合の月末見込み
@@ -396,7 +418,8 @@ def build_mission(page: dict, today: dt.date, days: list[dt.date], by_day: dict,
             "budget": prop_num(page, "今月予算万円") or 0, "week_apo": int(prop_num(page, "今週の必要アポ数") or 0),
             "week_visit": int(prop_num(page, "今週の必要訪問数") or 0), "money": money, "company": company, "sales_plan": sales_plan,
             "n_meet_inferred": n_meet_inferred, "contract_mode": contract_mode, "contract_today": contract_today, "c_done": c_done, "c_target": c_target, "c_week": c_week,
-            "appo_secondary": today_target if (contract_mode and n_meet == 1) else 0}
+            "appo_secondary": today_target if (contract_mode and name != "今川") else 0,   # 商談中心のクローザーも、平日はアポインターのことが多い（今川さん以外はアポ目標も出す）
+            "capped": capped, "avg30": avg30, "cap": cap}
 
 
 def pick(items: list[str], m: dict, today: dt.date) -> str:
@@ -499,7 +522,7 @@ def render_card1(m: dict, today: dt.date, path: str) -> int:
                else f"今日の商談{m['n_meet']}件 → 契約{m['contract_today']}件を、取り切る")
         ax.text(50, y - 26, sub, color=NAVY, fontsize=16.5, fontweight="bold", ha="center", va="center")
         if m["appo_secondary"]:
-            ax.text(50, y - 30, f"商談が1件なので、空き時間でアポ{m['appo_secondary']}件も", color=SUB, fontsize=14, ha="center", va="center")
+            ax.text(50, y - 30, f"空き時間でアポ{m['appo_secondary']}件も（商談が主、アポは余力で）", color=SUB, fontsize=14, ha="center", va="center")
         else:
             ax.text(50, y - 30, "商談に集中する日。今日はアポは追わない", color=SUB, fontsize=14, ha="center", va="center")
     elif m["today_target"]:
@@ -513,6 +536,8 @@ def render_card1(m: dict, today: dt.date, path: str) -> int:
             sub = f"目標の{round(m['done'] / m['target'] * 100)}%達成。さらに高みへ。期待してる"
         elif m["note"]:
             sub = m["note"]
+        elif m.get("capped"):
+            sub = f"月の遅れは別枠。今日は自分の平均（1日{m['avg30']:.1f}件）の1.3倍＝できる範囲の{m['today_target']}件に"
         elif today.weekday() == 2 and m["week_apo"]:  # 水曜は週次の「今週任された数字」を入れる
             sub = f"今週の数字：アポ{m['week_apo']}件／訪問{m['week_visit']}件"
         elif m["stretch"]:
@@ -781,6 +806,43 @@ def skill_plan_bubble(today: dt.date, name: str) -> dict | None:
                 {"type": "button", "style": "primary", "color": "#C0392B", "action": {"type": "message", "label": HW_BUTTON, "text": HW_BUTTON}}]}}
 
 
+def next_month_bubble(m: dict, today: dt.date) -> dict | None:
+    """年末の最後の稼働日が近づいたら、来月（1月）の売上づくりに必要な「いつ・何件」を出す（2026-12-24 今川さん指示）。
+    1月の最初の土日祝（1/9〜1/11）に立つ商談は、年内の最終稼働日（12/27）までと、1/6〜1/8の3稼働日で仕込む。
+    1月の目標は、12月と同じ水準で仮置きする（1/6に正式な目標へ更新）。"""
+    if today.month != 12 or m["left"] > YEAR_END_NOTICE_DAYS or today >= BREAK_START:
+        return None
+    jan = [dt.date(2027, 1, 1) + dt.timedelta(days=i) for i in range(31)]
+    sdays = [d for d in jan if is_sales_day(d)]
+    first3 = sdays[:3]
+    k = len(first3) / max(1, len(sdays))
+    if not first3:
+        return None
+    wk = f"{first3[0].month}/{first3[0].day}〜{first3[-1].month}/{first3[-1].day}"
+    need = math.ceil(m["target"] * k)                 # 1月の最初の土日祝に入れておきたい商談（アポ）の数
+    by_ye = min(need, m["today_target"] * m["left"])  # 年内に仕込める見込み（今日の必達×残り稼働日）
+    after = max(0, need - by_ye)                      # 1/6〜1/8に仕込む分
+    per = math.ceil(after / 3) if after else 0
+    last = [d for d in month_days(today) if is_workday(d)][-1]
+    rows = [
+        f"年内の最終稼働日は {last.month}/{last.day}（{WD[last.weekday()]}）。再開は {NEXT_START.month}/{NEXT_START.day}（{WD[NEXT_START.weekday()]}）。",
+        f"1月の最初の土日祝（{wk}）に入る商談が、1月のスタートを決めます。",
+        f"あなたの分の目安：{wk}の商談を {need}件（1月も12月と同じ目標{m['target']}件の仮置き。1月の土日祝{len(sdays)}日のうち最初の{len(first3)}日分）。",
+        f"・年内（残り{m['left']}稼働日）で {by_ye}件 仕込む（1日{m['today_target']}件ペース）",
+        f"・{NEXT_START.month}/{NEXT_START.day}〜1/8 で {after}件" + (f"（1日{per}件）" if after else "（年内で足りる見込み）"),
+    ]
+    if m["c_target"]:
+        rows.append(f"契約の目安：{wk}で {math.ceil(m['c_target'] * k)}件（1月の契約目標{m['c_target']}件の仮置き）")
+    co = m["company"]
+    rows.append(f"全社では、{wk}で 月の約{round(k * 100)}%＝{man(co['goal'] * k)}を立てる必要があります（12月の見越し目標を仮置き）。")
+    body = [{"type": "text", "text": "🗓 年末 → 1月の売上づくり", "weight": "bold", "size": "md", "color": "#1F3A5F", "wrap": True},
+            {"type": "text", "text": "今日の1件は、今月のためだけでなく、1月のスタートの商談になります。", "size": "xs", "color": "#B3261E", "wrap": True, "weight": "bold"},
+            {"type": "separator", "margin": "md"}]
+    body += [{"type": "text", "text": t, "size": "sm", "wrap": True, "color": "#222222", "margin": "sm"} for t in rows]
+    body.append({"type": "text", "text": "※1月の目標は、1/6に正式に更新します。", "size": "xs", "color": "#888888", "wrap": True, "margin": "md"})
+    return {"type": "bubble", "size": "mega", "body": {"type": "box", "layout": "vertical", "spacing": "sm", "contents": body}}
+
+
 def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date,
                  homework: str | None = None, ask_homework: bool = False) -> dict:
     """横に2枚（今日の必達／今月の着地と予算）のカルーセル。1通として数える。"""
@@ -834,6 +896,9 @@ def flex_message(m: dict, url1: str, h1: int, url2: str, h2: int, today: dt.date
     what, num = ("契約", m["contract_today"]) if m["contract_mode"] else ("アポ", m["today_target"])
     alt = (("【お願い】今日のベストアポの録音をBotに1件送ってください！" if notice else "") + f"【今日の任された数字】{what}{num}件｜{status}" + (f"｜今週の狙い+{man(m['money']['week_aim'])}" if m["money"] else ""))
     bubbles = [b1, b2]
+    bn = next_month_bubble(m, today)
+    if bn:
+        bubbles.append(bn)
     b3 = skill_plan_bubble(today, m.get("name"))
     if b3:
         bubbles.append(b3)
@@ -917,6 +982,10 @@ def main() -> int:
     by_day, team_sales = perf_by_member_day(_perf_rows(days[0], today - dt.timedelta(days=1)))  # 今日の分は朝時点でまだ無い
     budgets, team_budget = month_budgets(month)
     team = {"budget": team_budget, "sales": team_sales}
+    try:
+        team["hist"], _ = perf_by_member_day(_perf_rows(today - dt.timedelta(days=30), today - dt.timedelta(days=1)))   # 上限（平均×1.3）用の直近30日
+    except Exception as e:  # noqa: BLE001
+        print(f"直近30日の実績の読み込みに失敗（上限なしで送ります）: {e}")
     stage, bad = "再計算（実績DBを別の読み方で読み直した結果）", audit(by_day, team_sales, today, month)
     if not bad and not args.skip_verify:  # 商談一覧（商談1件ずつの記録）と実績DBが人別に一致するか（週次MT資料と同じ確認）
         sys.path.insert(0, os.path.join(HERE, "..", "tools", "shuuji"))
