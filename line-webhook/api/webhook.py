@@ -2103,6 +2103,180 @@ def handle_newyear(event: dict, closer: dict) -> bool:
     return True
 
 
+APO_REG_TRIGGER = "アポを登録"
+APO_REG_HOOKS = ["キッチン", "お風呂", "洗面所", "トイレ", "その他"]
+APO_REG_WHO = ["奥様", "旦那様", "ご夫婦"]
+APO_REG_AGES = ["20代", "30代", "40代", "50代", "60代", "70代以上"]
+APO_REG_BUILT = ["新築〜5年", "5〜10年", "10〜20年", "20〜30年", "30年以上", "不明"]
+APO_REG_ENERGY = ["都市ガス", "プロパンガス", "オール電化", "ガス", "不明"]
+APO_REG_JST = timezone(timedelta(hours=9))
+
+
+def parse_apo_datetime(text: str, today: date) -> datetime | None:
+    """「12/27 10:00」「12月27日 10時半」「明日 13時」などを読み取る（時刻が無ければ None）。"""
+    t = text.strip().translate(str.maketrans("０１２３４５６７８９：／", "0123456789:/"))
+    day = None
+    m = re.search(r"(\d{1,2})\s*[/月]\s*(\d{1,2})\s*日?", t)
+    if m:
+        mo, dd = int(m.group(1)), int(m.group(2))
+        yr = today.year
+        try:
+            day = date(yr, mo, dd)
+            if (today - day).days > 60:
+                day = date(yr + 1, mo, dd)
+        except ValueError:
+            return None
+        t = t[:m.start()] + " " + t[m.end():]
+    elif "明後日" in t:
+        day = today + timedelta(days=2)
+    elif "明日" in t:
+        day = today + timedelta(days=1)
+    elif "今日" in t:
+        day = today
+    else:
+        m = re.search(r"(\d{1,2})\s*日", t)
+        if m:
+            dd = int(m.group(1))
+            try:
+                day = date(today.year, today.month, dd)
+                if day < today:
+                    day = date(today.year + (today.month == 12), today.month % 12 + 1, dd)
+            except ValueError:
+                return None
+            t = t[:m.start()] + " " + t[m.end():]
+    if not day:
+        return None
+    m = re.search(r"(\d{1,2})\s*(?::|時)\s*(\d{2}|半)?", t)
+    if not m:
+        return None
+    hh = int(m.group(1))
+    mm = 30 if m.group(2) == "半" else int(m.group(2) or 0)
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return None
+    return datetime(day.year, day.month, day.day, hh, mm, tzinfo=APO_REG_JST)
+
+
+def apo_reg_summary(d: dict) -> str:
+    when = datetime.fromisoformat(d["when"])
+    return (f"【アポ登録の確認（テスト）】\n邸名：{d['name']}\n市区町村：{d['area']}\n"
+            f"日時：{when.month}/{when.day}（{'月火水木金土日'[when.weekday()]}）{when:%H:%M}\n地図：{d['map'] or 'なし'}\n"
+            f"フック：{d['hook']}／対応者：{d['who']}／年代：{d['age']}\n築年数：{d['built']}／設備：{d['energy']}\nメモ：{d['memo'] or 'なし'}")
+
+
+def apo_reg_create(d: dict, registrant: str) -> str:
+    """商談DBに「商談予定」の行を作る。テスト中は邸名に【テスト】を付け、備考に印を残す（カレンダーにはまだ反映しない）。"""
+    note = f"対応者：{d['who']}／フック：{d['hook']}" + (f"／メモ：{d['memo']}" if d["memo"] else "") + "／（LINEのアポ登録・テスト）"
+    props = {
+        "お客様名": {"title": rt("【テスト】" + d["name"])},
+        "結果": {"status": {"name": "商談予定"}},
+        "商談日時": {"date": {"start": d["when"]}},
+        "アポインター": {"select": {"name": registrant}},
+        "エリア": {"rich_text": rt(d["area"])},
+        "住所": {"rich_text": rt(d["map"] or "")},
+        "ハウクリ": {"checkbox": True},
+        "アポ種別": {"select": {"name": "ハウクリ"}},
+        "備考": {"rich_text": rt(note[:1900])},
+    }
+    if d["age"] in APO_REG_AGES:
+        props["年齢層（世帯主）"] = {"select": {"name": d["age"]}}
+    if d["built"] in APO_REG_BUILT:
+        props["築年数"] = {"select": {"name": d["built"]}}
+    if d["energy"] in APO_REG_ENERGY and d["energy"] != "不明":
+        props["エネルギー"] = {"select": {"name": d["energy"]}}
+    page = notion_call("POST", "pages", {"parent": {"database_id": DEAL_DATABASE_ID}, "properties": props})
+    return page.get("url", "")
+
+
+def handle_apo_register(event: dict, closer: dict) -> bool:
+    """LINEでアポを登録する（2026-12-24 今川さん指示。今川さんだけで試す。登録先はNotion商談DBのみ。カレンダー反映はまだ）。
+    質問は全部「返信」で進めるので、LINEの月の通数には数えられない。"""
+    if closer.get("closer_name") != ADMIN_NAME:
+        return False
+    uid, reply, text = event["source"]["userId"], event["replyToken"], event["message"]["text"].strip()
+    if text in (APO_REG_TRIGGER, "アポ登録"):
+        flow_start(uid, "apo_reg", "name", {})
+        line_reply(reply, [{"type": "text", "text": "【テスト】アポ登録を始めます。\n邸名を送ってください（例：田中邸）。\nやめるときは「キャンセル」と送ってください。"}])
+        return True
+    row = flow_active(uid, "apo_reg")
+    if not row:
+        return False
+    if row.get("expired"):
+        line_reply(reply, [{"type": "text", "text": "時間が空いたので、いったん閉じました。もう一度「アポを登録」と送ってください。",
+                            "quickReply": quick_reply([APO_REG_TRIGGER])}])
+        return True
+    step, d = row.get("result"), flow_data(row)
+    if text == "キャンセル":
+        flow_update(row, status="apo_reg_cancel")
+        line_reply(reply, [{"type": "text", "text": "アポ登録をやめました。"}])
+        return True
+    if text == "やり直す":
+        flow_update(row, step="name", data={})
+        line_reply(reply, [{"type": "text", "text": "最初からやり直します。邸名を送ってください。"}])
+        return True
+    if len(text) > 300 and step != "memo":
+        return False   # 長い文章は別の用件（報告など）なので横取りしない
+
+    def ask(next_step: str, msg: str, opts: list[str] | None = None) -> bool:
+        flow_update(row, step=next_step, data=d)
+        m = {"type": "text", "text": msg}
+        if opts:
+            m["quickReply"] = quick_reply(opts)
+        line_reply(reply, [m])
+        return True
+
+    if step == "name":
+        d["name"] = text if text.endswith("邸") else text + "邸"
+        return ask("area", "市区町村を送ってください（例：西宮市）。")
+    if step == "area":
+        d["area"] = text
+        return ask("when", "アポの日時を送ってください。\n例：12/27 10:00　／　明日 13時半")
+    if step == "when":
+        dtm = parse_apo_datetime(text, datetime.now(APO_REG_JST).date())
+        if not dtm:
+            return ask("when", "日付と時刻が読み取れませんでした。\n例：12/27 10:00　／　明日 13時半")
+        d["when"] = dtm.isoformat()
+        return ask("map", "地図リンクを貼ってください（なければ「なし」）。")
+    if step == "map":
+        d["map"] = "" if text == "なし" else text[:300]
+        return ask("hook", "ハウスクリーニングのフックは？", APO_REG_HOOKS)
+    if step == "hook":
+        d["hook"] = text
+        return ask("who", "対応してくれた人は？", APO_REG_WHO)
+    if step == "who":
+        d["who"] = text
+        return ask("age", "世帯主の年代は？", APO_REG_AGES)
+    if step == "age":
+        d["age"] = text
+        return ask("built", "築年数は？", APO_REG_BUILT)
+    if step == "built":
+        d["built"] = text
+        return ask("energy", "給湯のエネルギーは？", APO_REG_ENERGY)
+    if step == "energy":
+        d["energy"] = text
+        return ask("memo", "人柄や話した内容など、メモがあれば送ってください（なければ「なし」）。")
+    if step == "memo":
+        d["memo"] = "" if text == "なし" else text[:600]
+        flow_update(row, step="confirm", data=d)
+        line_reply(reply, [{"type": "text", "text": apo_reg_summary(d)[:4800], "quickReply": quick_reply(["この内容で登録", "やり直す", "キャンセル"])}])
+        return True
+    if step == "confirm":
+        if text != "この内容で登録":
+            line_reply(reply, [{"type": "text", "text": "「この内容で登録」「やり直す」「キャンセル」から選んでください。",
+                                "quickReply": quick_reply(["この内容で登録", "やり直す", "キャンセル"])}])
+            return True
+        try:
+            url = apo_reg_create(d, closer.get("closer_name") or ADMIN_NAME)
+        except Exception as e:  # noqa: BLE001
+            print(f"apo_reg create failed: {e}")
+            line_reply(reply, [{"type": "text", "text": "登録に失敗しました。もう一度「この内容で登録」を押してください。", "quickReply": quick_reply(["この内容で登録", "キャンセル"])}])
+            return True
+        flow_update(row, status="apo_reg_done")
+        line_reply(reply, [{"type": "text", "text": f"登録しました（テスト）。\n{url}\n\nカレンダーへの反映は、まだしていません。続けて登録するときは「アポを登録」と送ってください。",
+                            "quickReply": quick_reply([APO_REG_TRIGGER])}])
+        return True
+    return False
+
+
 def handle_homework_text(event: dict, closer: dict) -> bool:
     """宣言・目標を文面で送ってきた人の内容を読み取り、足りない項目だけボタンで聞いて、確認してから登録する。
     宣言の話ではなかったら False（ほかの処理に回す）。"""
@@ -4018,7 +4192,7 @@ def handle_new_menu(event: dict, closer: dict) -> bool:
             print(f"menu handler error ({text}): {e}")
             line_reply(event["replyToken"], [{"type": "text", "text": "一時的に取得できませんでした。少し待ってからもう一度お試しください。"}])
         return True
-    return (deferrable(handle_admin_answer)(event, closer) or handle_share_consent(event, closer) or handle_homework_check(event, closer) or handle_newyear(event, closer)
+    return (deferrable(handle_admin_answer)(event, closer) or handle_share_consent(event, closer) or handle_homework_check(event, closer) or handle_newyear(event, closer) or handle_apo_register(event, closer)
             or handle_trouble(event, closer) or handle_homework(event, closer) or handle_talk_phase(event, closer)
             or handle_build_done(event, closer) or handle_postcheck_button(event, closer) or handle_postcheck_date(event, closer)
             or handle_followup_button(event, closer) or handle_safie_button(event, closer) or handle_safie_comment(event, closer) or handle_hold_result(event, closer) or handle_payment_button(event, closer) or handle_payment_date(event, closer)
