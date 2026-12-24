@@ -2107,10 +2107,13 @@ APO_REG_TRIGGER = "アポを登録"
 APO_EDIT_TRIGGER = "アポ案件編集"
 DEAL_EDIT_TRIGGER = "商談案件編集"
 APO_REG_HOOKS = ["キッチン", "お風呂", "洗面所", "トイレ", "その他"]
-APO_REG_WHO = ["奥様", "旦那様", "ご夫婦"]
+APO_REG_WHO = ["奥様", "旦那様", "ご夫婦", "その他"]
 APO_REG_AGES = ["20代", "30代", "40代", "50代", "60代", "70代以上"]
 APO_REG_BUILT = ["新築〜5年", "5〜10年", "10〜20年", "20〜30年", "30年以上", "不明"]
-APO_REG_ENERGY = ["都市ガス", "プロパンガス", "オール電化", "ガス", "不明"]
+APO_REG_BOILER = ["エコキュート", "エコジョーズ（都市ガス）", "エコジョーズ（プロパン）", "それ以外", "不明"]
+# 給湯器の答え → (Notionの「給湯器」, Notionの「エネルギー」)
+APO_REG_BOILER_MAP = {"エコキュート": (["エコキュート"], "オール電化"), "エコジョーズ（都市ガス）": (["エコジョーズ"], "都市ガス"),
+                      "エコジョーズ（プロパン）": (["エコジョーズ"], "プロパンガス")}
 APO_REG_JST = timezone(timedelta(hours=9))
 
 
@@ -2162,12 +2165,12 @@ def apo_reg_summary(d: dict) -> str:
     when = datetime.fromisoformat(d["when"])
     return (f"【アポ登録の確認（テスト）】\n邸名：{d['name']}\n市区町村：{d['area']}\n"
             f"日時：{when.month}/{when.day}（{'月火水木金土日'[when.weekday()]}）{when:%H:%M}\n地図：{d['map'] or 'なし'}\n"
-            f"フック：{d['hook']}／対応者：{d['who']}／年代：{d['age']}\n築年数：{d['built']}／設備：{d['energy']}\nメモ：{d['memo'] or 'なし'}")
+            f"フック：{d['hook']}／対応者：{d['who']}／年代：{d['age']}\n築年数：{d['built']}／給湯器：{d['boiler']}\nメモ：{d['memo'] or 'なし'}")
 
 
 def apo_reg_create(d: dict, registrant: str) -> str:
     """商談DBに「商談予定」の行を作る。テスト中は邸名に【テスト】を付け、備考に印を残す（カレンダーにはまだ反映しない）。"""
-    note = f"対応者：{d['who']}／フック：{d['hook']}" + (f"／メモ：{d['memo']}" if d["memo"] else "") + "／（LINEのアポ登録・テスト）"
+    note = f"対応者：{d['who']}／フック：{d['hook']}／給湯器：{d['boiler']}" + (f"／メモ：{d['memo']}" if d["memo"] else "") + "／（LINEのアポ登録・テスト）"
     props = {
         "お客様名": {"title": rt("【テスト】" + d["name"])},
         "結果": {"status": {"name": "商談予定"}},
@@ -2183,8 +2186,11 @@ def apo_reg_create(d: dict, registrant: str) -> str:
         props["年齢層（世帯主）"] = {"select": {"name": d["age"]}}
     if d["built"] in APO_REG_BUILT:
         props["築年数"] = {"select": {"name": d["built"]}}
-    if d["energy"] in APO_REG_ENERGY and d["energy"] != "不明":
-        props["エネルギー"] = {"select": {"name": d["energy"]}}
+    boiler, energy = APO_REG_BOILER_MAP.get(d["boiler"], ([], ""))
+    if boiler:
+        props["給湯器"] = {"multi_select": [{"name": b} for b in boiler]}
+    if energy:
+        props["エネルギー"] = {"select": {"name": energy}}
     page = notion_call("POST", "pages", {"parent": {"database_id": DEAL_DATABASE_ID}, "properties": props})
     return page.get("url", "")
 
@@ -2249,16 +2255,21 @@ def handle_apo_register(event: dict, closer: dict) -> bool:
         d["hook"] = text
         return ask("who", "対応してくれた人は？", APO_REG_WHO)
     if step == "who":
-        d["who"] = text
+        if text == "その他":
+            return ask("who_free", "対応してくれた人を送ってください（例：お母様、ご主人のお父様）。")
+        d["who"] = text[:30]   # ボタン以外の答えも、そのまま登録する
+        return ask("age", "世帯主の年代は？", APO_REG_AGES)
+    if step == "who_free":
+        d["who"] = text[:30]
         return ask("age", "世帯主の年代は？", APO_REG_AGES)
     if step == "age":
         d["age"] = text
         return ask("built", "築年数は？", APO_REG_BUILT)
     if step == "built":
         d["built"] = text
-        return ask("energy", "給湯のエネルギーは？", APO_REG_ENERGY)
-    if step == "energy":
-        d["energy"] = text
+        return ask("boiler", "給湯器は？", APO_REG_BOILER)
+    if step == "boiler":
+        d["boiler"] = text
         return ask("memo", "人柄や話した内容など、メモがあれば送ってください（なければ「なし」）。")
     if step == "memo":
         d["memo"] = "" if text == "なし" else text[:600]
