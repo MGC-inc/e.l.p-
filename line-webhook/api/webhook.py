@@ -2307,6 +2307,40 @@ def deal_res_open_rows(name: str) -> list[dict]:
                        "sorts": [{"property": "商談日時", "direction": "descending"}]}).get("results", [])
 
 
+DEAL_ACTIONS = ["結果を更新", "日時を直す", "工事日を直す", "金額を直す", "メモを追記"]
+
+
+def deal_res_search(q: str) -> list[dict]:
+    """邸名の一部で、全期間の案件を新しい順に探す（今川さんは全員分）。"""
+    key = q.strip().rstrip("邸")
+    if not key:
+        return []
+    return notion_call("POST", f"databases/{DEAL_DATABASE_ID}/query", {"filter": {"property": "お客様名", "title": {"contains": key}},
+                       "page_size": 8, "sorts": [{"property": "商談日時", "direction": "descending"}]}).get("results", [])
+
+
+def deal_res_detail(row: dict) -> str:
+    """誰アポの何日の何時の商談か、結果は何か（一覧に出す1行）。"""
+    pr = row.get("properties") or {}
+    nm = notion_title_text(row, "お客様名")
+    start = ((pr.get("商談日時") or {}).get("date") or {}).get("start") or ""
+    when = ""
+    if len(start) >= 10:
+        try:
+            dt0 = datetime.fromisoformat(start.replace("Z", "+00:00"))
+            if "T" in start:
+                dt0 = dt0.astimezone(APO_REG_JST)
+                when = f"{dt0.month}/{dt0.day}({'月火水木金土日'[dt0.weekday()]}) {dt0:%H:%M}"
+            else:
+                when = f"{dt0.month}/{dt0.day}({'月火水木金土日'[dt0.weekday()]})"
+        except ValueError:
+            when = start[:10]
+    ap = ((pr.get("アポインター") or {}).get("select") or {}).get("name") or "未設定"
+    cl = ((pr.get("クローザー") or {}).get("select") or {}).get("name") or "未定"
+    res = ((pr.get("結果") or {}).get("status") or {}).get("name") or "未設定"
+    return f"{nm}｜{when}｜{ap}アポ｜クローザー:{cl}｜{res}"
+
+
 def deal_res_label(row: dict) -> str:
     nm = notion_title_text(row, "お客様名")
     start = (((row.get("properties") or {}).get("商談日時") or {}).get("date") or {}).get("start") or ""
@@ -2314,19 +2348,25 @@ def deal_res_label(row: dict) -> str:
     return f"{nm} {md}".strip()[:20]
 
 
-def deal_res_amount(text: str) -> tuple[float, int] | None:
-    """「150」「150万＋税」「165万税込」→（税抜の万円, 税込の円）。税込と書いてあれば税は足さない。"""
+def deal_res_amount(text: str) -> tuple[float, str | None] | None:
+    """「150」「150万＋税」「165万税込」→（数字の万円, 税抜か税込か）。税込・税抜どちらとも書いてなければ None を返して聞き返す。"""
     m = re.search(r"\d+(?:\.\d+)?", text.translate(str.maketrans("０１２３４５６７８９．", "0123456789.")))
     if not m:
         return None
-    v = float(m.group(0))
-    incl = "税込" in text
-    ex = v / 1.1 if incl else v
-    return ex, round((v if incl else v * 1.1) * 10000)
+    t = text.replace("＋", "+")
+    kind = "incl" if "税込" in t else ("ex" if ("税抜" in t or "税別" in t or "+税" in t or "+ 税" in t) else None)
+    return float(m.group(0)), kind
+
+
+def deal_res_money(v: float, kind: str) -> tuple[float, int]:
+    """（税抜の万円, 税込の円）"""
+    return (v / 1.1 if kind == "incl" else v), round((v if kind == "incl" else v * 1.1) * 10000)
 
 
 def deal_res_summary(d: dict) -> str:
     r = d["result"]
+    if r == "編集":
+        return f"【編集の確認（テスト）】\n案件：{d['label']}\n{d['edit_label']}"
     lines = [f"【商談結果の確認（テスト）】\n案件：{d['label']}\n結果：{r}"]
     if r == "契約":
         lines += [f"商材：{d['product']}", f"金額：{d['ex_man']:g}万（税抜）／{d['yen']:,}円（税込）", f"支払方法：{d['pay']}",
@@ -2346,6 +2386,21 @@ def deal_res_apply(d: dict, who: str) -> None:
     today = datetime.now(APO_REG_JST).date()
     r = d["result"]
     hist = notion_richtext_plain(row, "結果履歴")
+    if r == "編集":   # 結果は変えずに、日時・工事日・金額・メモを直す
+        k = d["edit"]
+        eprops: dict = {}
+        if k == "when":
+            eprops["商談日時"] = {"date": {"start": d["val"]}}
+        elif k == "work":
+            eprops["工事予定日"] = {"date": {"start": d["val"]}}
+        elif k == "money":
+            eprops["売上金額"] = {"number": d["yen"]}
+        elif k == "memo":
+            note = notion_richtext_plain(row, "備考")
+            eprops["備考"] = {"rich_text": rt(((note + "／") if note else "") + d["val"])}
+        eprops["結果履歴"] = {"rich_text": rt(((hist + "\n") if hist else "") + f"{today.isoformat()} 編集：{d['edit_label']}（LINE）")}
+        notion_call("PATCH", f"pages/{d['page_id']}", {"properties": eprops})
+        return
     props: dict = {"クローザー": {"select": {"name": who}}}
     if r == "リスケ":
         props.update({"結果": {"status": {"name": "商談予定"}}, "商談日時": {"date": {"start": d["new_when"]}},
@@ -2379,15 +2434,9 @@ def handle_deal_result(event: dict, closer: dict) -> bool:
     uid, reply, text = event["source"]["userId"], event["replyToken"], event["message"]["text"].strip()
     who = closer.get("closer_name") or ADMIN_NAME
     if text == DEAL_EDIT_TRIGGER:
-        rows = deal_res_open_rows(who)
-        if not rows:
-            line_reply(reply, [{"type": "text", "text": "結果を入れられる案件（商談予定・保留）が見つかりません。先に「アポ登録」で案件を登録してください。",
-                                "quickReply": quick_reply([APO_REG_TRIGGER])}])
-            return True
-        labels = [deal_res_label(r) for r in rows][:12]
-        flow_start(uid, "deal_res", "pick", {"rows": {lb: r["id"] for lb, r in zip(labels, rows)}})
-        line_reply(reply, [{"type": "text", "text": "結果を入れる案件を選んでください。（邸名を送って探してもOK）\nやめるときは「キャンセル」。",
-                            "quickReply": quick_reply(labels)}])
+        flow_start(uid, "deal_res", "q", {})
+        line_reply(reply, [{"type": "text", "text": "どの案件ですか？邸名を送ってください（例：田中邸）。\n自分の直近の案件から選ぶときは「直近の案件」。\nやめるときは「キャンセル」。",
+                            "quickReply": quick_reply(["直近の案件"])}])
         return True
     row = flow_active(uid, "deal_res")
     if not row:
@@ -2412,15 +2461,44 @@ def handle_deal_result(event: dict, closer: dict) -> bool:
         return True
 
     today = datetime.now(APO_REG_JST).date()
+
+    def ask_confirm() -> bool:
+        flow_update(row, step="confirm", data=d)
+        line_reply(reply, [{"type": "text", "text": deal_res_summary(d), "quickReply": quick_reply(["この内容で登録", "キャンセル"])}])
+        return True
+
+    if step == "q":
+        rows = deal_res_open_rows(who) if text == "直近の案件" else deal_res_search(text)
+        if not rows:
+            return ask("q", "その案件は見つかりませんでした。邸名をもう一度送ってください（例：田中邸）。", ["直近の案件"])
+        rows = rows[:8]
+        d["rows"] = {f"{i + 1}. {deal_res_label(r)}"[:20]: r["id"] for i, r in enumerate(rows)}
+        lines = [f"{i + 1}. {deal_res_detail(r)}" for i, r in enumerate(rows)]
+        flow_update(row, step="pick", data=d)
+        line_reply(reply, [{"type": "text", "text": "どの案件ですか？選んでください。\n\n" + "\n".join(lines),
+                            "quickReply": quick_reply(list(d["rows"]))}])
+        return True
     if step == "pick":
         rows_map = d.get("rows") or {}
-        pid = rows_map.get(text) or next((v for k, v in rows_map.items() if text.rstrip("邸") in k), None)
+        pid = rows_map.get(text) or next((v for k, v in rows_map.items() if text == k.split(".")[0]), None)
         if not pid:
-            return ask("pick", "一覧から選ぶか、邸名を送ってください。", list(rows_map)[:12])
+            return ask("pick", "一覧から選んでください。", list(rows_map)[:12])
         d["page_id"] = pid
-        d["label"] = next(k for k, v in rows_map.items() if v == pid)
+        d["label"] = next(k for k, v in rows_map.items() if v == pid).split(". ", 1)[-1]
         d.pop("rows", None)
-        return ask("result", f"「{d['label']}」の結果は？\n（契約書が未記入の契約は「保留」にしてください）", DEAL_RESULTS)
+        return ask("action", f"「{d['label']}」をどうしますか？\n・結果を更新：契約・保留・失注・リスケ・ACを入れる\n・直す：日時・工事日・金額・メモを編集する", DEAL_ACTIONS)
+    if step == "action":
+        if text == "結果を更新":
+            return ask("result", f"「{d['label']}」の結果は？\n（契約書が未記入の契約は「保留」にしてください）", DEAL_RESULTS)
+        kinds = {"日時を直す": ("e_when", "商談の新しい日時を送ってください（例：12/27 10:00）。"),
+                 "工事日を直す": ("e_work", "工事の日時を送ってください（例：12/27 14:00）。"),
+                 "金額を直す": ("e_money", "金額を送ってください。（例：150万＋税、165万税込）"),
+                 "メモを追記": ("e_memo", "追記するメモを送ってください。")}
+        if text not in kinds:
+            return ask("action", "ボタンから選んでください。", DEAL_ACTIONS)
+        d["result"], d["edit_kind"] = "編集", text
+        st, msg = kinds[text]
+        return ask(st, msg)
     if step == "result":
         if text not in DEAL_RESULTS:
             return ask("result", "結果をボタンから選んでください。", DEAL_RESULTS)
@@ -2446,12 +2524,38 @@ def handle_deal_result(event: dict, closer: dict) -> bool:
     if step == "product":
         d["product"] = text if text in DEAL_PRODUCTS else "その他"
         return ask("amount", "金額を送ってください。（例：150 ＝150万円＋税。税込なら「165万税込」）")
-    if step == "amount":
+    if step in ("amount", "e_money"):
         a = deal_res_amount(text)
         if not a:
-            return ask("amount", "金額が読み取れませんでした。例：150 ／ 165万税込")
-        d["ex_man"], d["yen"] = a
+            return ask(step, "金額が読み取れませんでした。例：150万＋税 ／ 165万税込")
+        v, kind = a
+        if kind is None:   # 税抜か税込か分からないときは、聞き返す
+            d["amt_v"] = v
+            return ask("tax_" + step, f"{v:g}万円は、税抜（＋税）ですか？税込ですか？", ["税抜（＋税）", "税込"])
+        d["ex_man"], d["yen"] = deal_res_money(v, kind)
+        if step == "e_money":
+            d["edit"], d["edit_label"] = "money", f"売上金額を {d['ex_man']:g}万（税抜）／{d['yen']:,}円（税込）に変更"
+            return ask_confirm()
         return ask("pay", "支払方法は？", DEAL_PAYS)
+    if step in ("tax_amount", "tax_e_money"):
+        if text not in ("税抜（＋税）", "税込"):
+            return ask(step, f"{d['amt_v']:g}万円は、税抜（＋税）ですか？税込ですか？", ["税抜（＋税）", "税込"])
+        d["ex_man"], d["yen"] = deal_res_money(d["amt_v"], "incl" if text == "税込" else "ex")
+        if step == "tax_e_money":
+            d["edit"], d["edit_label"] = "money", f"売上金額を {d['ex_man']:g}万（税抜）／{d['yen']:,}円（税込）に変更"
+            return ask_confirm()
+        return ask("pay", "支払方法は？", DEAL_PAYS)
+    if step in ("e_when", "e_work"):
+        dtm = parse_apo_datetime(text, today)
+        if not dtm:
+            return ask(step, "日付と時刻が読み取れませんでした。例：12/27 14:00")
+        d["val"] = dtm.isoformat()
+        d["edit"] = "when" if step == "e_when" else "work"
+        d["edit_label"] = ("商談日時" if step == "e_when" else "工事予定日") + f"を {dtm.month}/{dtm.day} {dtm:%H:%M} に変更"
+        return ask_confirm()
+    if step == "e_memo":
+        d["val"], d["edit"], d["edit_label"] = text[:300], "memo", f"メモを追記：{text[:60]}"
+        return ask_confirm()
     if step == "pay":
         d["pay"] = text if text in DEAL_PAYS else "その他"
         return ask("w1", "工事の第1希望の日時を送ってください（例：12/27 10:00）。")
@@ -2505,7 +2609,7 @@ def handle_deal_result(event: dict, closer: dict) -> bool:
             line_reply(reply, [{"type": "text", "text": "登録に失敗しました。もう一度「この内容で登録」を押してください。", "quickReply": quick_reply(["この内容で登録", "キャンセル"])}])
             return True
         flow_update(row, status="deal_res_done")
-        line_reply(reply, [{"type": "text", "text": f"登録しました（テスト）。\n「{d['label']}」を {d['result']} にしました。アポ登録した同じ行に結果が入っています。",
+        line_reply(reply, [{"type": "text", "text": (f"直しました（テスト）。\n「{d['label']}」：{d['edit_label']}" if d["result"] == "編集" else f"登録しました（テスト）。\n「{d['label']}」を {d['result']} にしました。アポ登録した同じ行に結果が入っています。"),
                             "quickReply": quick_reply([DEAL_EDIT_TRIGGER, APO_REG_TRIGGER])}])
         return True
     return False
