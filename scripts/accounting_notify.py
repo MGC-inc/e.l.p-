@@ -149,6 +149,10 @@ def completed_text(items: list[tuple[dict, dict | None, str]], today: dt.date) -
         bits = [f"■ {name}" + (f"（{city}）" if city and city not in name else ""),
                 f"　完工：{fmt_when(iso)}", f"　施工内容：{txt(r, '施工内容') or '未記入'}／営業：{who or '不明'}／施工店：{txt(r, '施工店') or '未定'}",
                 f"　契約金額：{yen(amount)}"]
+        if txt(r, "施工店") == "AZ":   # AZへの施工費（ハツリの有無と地域で変わる。scripts/az_cost.py）
+            h = txt(r, "ハツリ") or "不明"
+            ex = num(r, "施工費（税抜）")
+            bits.append(f"　AZ施工費：ハツリ{h}／" + (f"{int(ex):,}円（税抜）" if ex else "未確定（ハツリの有無を確認してください）"))
         if deal:
             pay, st = txt(deal, "支払方法"), txt(deal, "入金状況")
             if pay or st:
