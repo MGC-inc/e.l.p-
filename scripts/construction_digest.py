@@ -23,6 +23,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -179,6 +180,11 @@ def auto_apply(q: dict, today: dt.date) -> str:
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+09:00", str(ch.get("施工日時") or "")):
         props["施工日時"] = {"date": {"start": ch["施工日時"]}}
         done.append(f"施工日時→{ch['施工日時'][5:16].replace('T', ' ')}")
+    if ch.get("進捗") == "完工":   # 経理への完工連絡のために、完工した日時（施工側の退室の連絡の時刻）を残す（2026-12-25 今川さん指示）
+        dd = str(q.get("done_date") or today.isoformat())
+        mt = re.search(r"(\d{1,2}):(\d{2})$", str(q.get("at") or ""))
+        props["完工日時"] = {"date": {"start": f"{dd}T{int(mt.group(1)):02d}:{mt.group(2)}:00+09:00" if mt else dd}}
+        done.append("完工日時を記録")
     if ch.get("機器発送状況") in SHIP:
         props["機器発送状況"] = {"select": {"name": ch["機器発送状況"]}}
         done.append(f"機器発送→{ch['機器発送状況']}")
@@ -200,7 +206,15 @@ def auto_apply(q: dict, today: dt.date) -> str:
         except Exception as e:  # noqa: BLE001
             done.append(f"商談案件の完工日は未反映（要確認: {e}）")
     if ck in ("クーリングオフ", "審査落ち"):
-        done.append(cancel_deal(page, name, ck, q.get("cancel_reason") or "", today))
+        res_c = cancel_deal(page, name, ck, q.get("cancel_reason") or "", today)
+        done.append(res_c)
+        if not res_c.startswith("商談の結果は反映済み"):   # 経理へも知らせる（初めて反映したときだけ）
+            try:
+                import accounting_notify as AN
+                AN.notify_cancel(name, ck, q.get("cancel_reason") or "", q.get("by") or "")
+                done.append("経理へ連絡")
+            except Exception as e:  # noqa: BLE001
+                done.append(f"経理への連絡は未実施（{e}）")
     return f"{name}：" + "／".join(done)
 
 

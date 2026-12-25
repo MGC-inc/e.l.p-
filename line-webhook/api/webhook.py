@@ -185,6 +185,7 @@ ROLE_WELCOME_MESSAGES = {
     "appointer": "登録完了しました。毎週、実績をお送りします。",
     "admin": "登録完了しました。メニューの「全員の数字」から、見たい時に全員の数字を見られます（自動の配信はありません）。",
     "construction": "登録完了しました。毎晩、その日に更新された施工案件のまとめをお送りします。",
+    "accounting": "登録完了しました。完工した案件の連絡を、平日の朝にお送りします。",
 }
 
 # ---- KNOWN_CLOSERS/KNOWN_APPOINTERS/KNOWN_ADMINSの追加・削除 ----
@@ -2615,6 +2616,111 @@ def handle_deal_result(event: dict, closer: dict) -> bool:
     return False
 
 
+ACC_LIST_TEXT = "工事予定案件一覧"          # 経理（role=accounting）のメニューのボタン（2026-12-25 今川さん指示）
+ACC_WORK_DS = "387d697b-920f-4baf-8e68-a20e5ac69d00"   # 施工案件一覧
+ACC_WD = "月火水木金土日"
+
+
+def acc_prop_text(page: dict, k: str) -> str:
+    p = (page.get("properties") or {}).get(k) or {}
+    t = p.get("type")
+    if t in ("title", "rich_text"):
+        return "".join(x.get("plain_text", "") for x in p.get(t) or [])
+    if t in ("select", "status"):
+        return (p.get(t) or {}).get("name", "")
+    if t == "multi_select":
+        return "・".join(x["name"] for x in p.get(t) or [])
+    return ""
+
+
+def acc_date(page: dict, k: str) -> str:
+    return ((((page.get("properties") or {}).get(k) or {}).get("date")) or {}).get("start") or ""
+
+
+def acc_when(iso: str) -> str:
+    d = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    if "T" in iso:
+        d = d.astimezone(JST)
+        return f"{d.month}/{d.day}({ACC_WD[d.weekday()]}) {d:%H:%M}"
+    return f"{d.month}/{d.day}({ACC_WD[d.weekday()]})"
+
+
+def acc_query_all(path: str, body: dict, version: str) -> list[dict]:
+    out, cur = [], None
+    while True:
+        b = dict(body, page_size=100)
+        if cur:
+            b["start_cursor"] = cur
+        r = notion_call("POST", path, b, version)
+        out += r.get("results", [])
+        if not r.get("has_more"):
+            return out
+        cur = r.get("next_cursor")
+
+
+def acc_upcoming_text() -> str:
+    """今日以降に工事が入っている案件を、日付順にまとめてテキストにする（経理用。住所・電話番号は載せない）。"""
+    today = datetime.now(JST).date()
+
+    def base(n: str) -> str:
+        return n.split("（")[0].split("(")[0].replace("邸", "").strip()
+
+    def amount_of(deal: dict | None):
+        return ((deal or {}).get("properties", {}).get("売上金額") or {}).get("number")
+
+    items, seen = [], set()
+    for r in acc_query_all(f"data_sources/{ACC_WORK_DS}/query", {"filter": {"and": [
+            {"property": "進捗", "select": {"does_not_equal": "完工"}}, {"property": "進捗", "select": {"does_not_equal": "中止"}}]}}, NOTION_VERSION_V2):
+        rel = [x["id"] for x in ((r.get("properties") or {}).get("商談案件") or {}).get("relation") or []]
+        deal = notion_call("GET", f"pages/{rel[0]}", None, NOTION_VERSION_V2) if rel else None
+        res = acc_prop_text(deal, "結果") if deal else ""
+        if res and res != "契約":
+            continue
+        when = acc_date(r, "施工日時") or (acc_date(deal, "工事予定日") if deal else "")
+        if not when or when[:10] < today.isoformat():
+            continue
+        items.append((when, acc_prop_text(r, "案件"), acc_prop_text(r, "市区町村"), (acc_prop_text(r, "営業担当") or "").split(" ")[0],
+                      acc_prop_text(r, "施工内容"), amount_of(deal), acc_prop_text(r, "進捗")))
+        seen.add(base(acc_prop_text(r, "案件")))
+    for d in acc_query_all(f"databases/{DEAL_DATABASE_ID}/query", {"filter": {"and": [
+            {"property": "結果", "status": {"equals": "契約"}}, {"property": "工事予定日", "date": {"on_or_after": today.isoformat()}}]}}, NOTION_VERSION):
+        nm = acc_prop_text(d, "お客様名")
+        if base(nm) in seen:
+            continue
+        items.append((acc_date(d, "工事予定日"), nm, "", acc_prop_text(d, "クローザー"), acc_prop_text(d, "商材"), amount_of(d), "施工案件に未登録"))
+    items.sort(key=lambda x: x[0])
+    if not items:
+        return f"{today.month}/{today.day}以降に工事が入っている案件は、ありません。"
+    lines = [f"🏗 工事予定の案件（{today.month}/{today.day}以降） {len(items)}件"]
+    for when, name, city, who, content, amt, prog in items:
+        lines.append(f"・{acc_when(when)} {name}" + (f"（{city}）" if city and city not in name else "")
+                     + f"｜{who or '担当不明'}｜{content or '内容未記入'}｜" + (f"{int(amt):,}円（税込）" if amt else "金額未入力") + f"｜{prog}")
+    lines.append("\n※「日程調整中」は、まだ日時が確定していない案件です。")
+    return "\n".join(lines)
+
+
+def handle_accounting(event: dict, closer: dict) -> None:
+    """経理（role=accounting）は、メニューのボタンだけ使う。完工連絡・中止連絡は scripts/accounting_notify.py が平日の朝などに送る。"""
+    reply = event["replyToken"]
+    text = (event.get("message", {}).get("text") or "").strip() if event.get("message", {}).get("type") == "text" else ""
+    if text == ACC_LIST_TEXT:
+        try:
+            body = acc_upcoming_text()
+        except Exception as e:  # noqa: BLE001
+            print(f"accounting list failed: {e}")
+            body = "一時的に取得できませんでした。少し待ってからもう一度お試しください。"
+        chunks, cur = [], ""
+        for ln in body.split("\n"):
+            if len(cur) + len(ln) + 1 > 4500:
+                chunks.append(cur)
+                cur = ""
+            cur += ln + "\n"
+        chunks.append(cur)
+        line_reply(reply, [{"type": "text", "text": c.strip()} for c in chunks[:4] if c.strip()])
+        return
+    line_reply(reply, [{"type": "text", "text": "メニューから、「案件管理ビュー」（案件の詳細）と「工事予定案件一覧」（今日以降の工事）が使えます。"}])
+
+
 def handle_homework_text(event: dict, closer: dict) -> bool:
     """宣言・目標を文面で送ってきた人の内容を読み取り、足りない項目だけボタンで聞いて、確認してから登録する。
     宣言の話ではなかったら False（ほかの処理に回す）。"""
@@ -3831,6 +3937,10 @@ def apply_group_proposal(row: dict) -> str:
         done.append("次の確認に追記")
     if not props:
         return f"{name}：反映する項目がありませんでした"
+    if ch.get("進捗") == "完工":   # 経理への完工連絡のために、完工した日時を残す
+        dd = str(q.get("done_date") or datetime.now(JST).date().isoformat())
+        mt = re.search(r"(\d{1,2}):(\d{2})$", str(q.get("at") or ""))
+        props["完工日時"] = {"date": {"start": f"{dd}T{int(mt.group(1)):02d}:{mt.group(2)}:00+09:00" if mt else dd}}
     notion_call("PATCH", f"pages/{cid}", {"properties": props}, NOTION_VERSION_V2)
     if ch.get("進捗") == "完工":   # 完工にしたら、紐づく商談案件にも完工日を入れる（施工側の退室の連絡の日）
         try:
@@ -5942,6 +6052,9 @@ def handle_event(event: dict):
     if is_first_contact and closer.get("closer_name") and closer.get("role"):
         welcome_messages = [{"type": "text", "text": ROLE_WELCOME_MESSAGES[closer["role"]]}]
 
+    if closer.get("role") == "accounting":   # 経理は、メニューの2ボタンだけ（ほかの配信・機能は使わない）
+        handle_accounting(event, closer)
+        return
     if handle_registration(event, closer, is_first_contact):
         return
     if handle_profile_flow(event, closer):
