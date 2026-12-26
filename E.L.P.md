@@ -57,6 +57,7 @@
 | 経理（臼井さん）への連絡：平日朝の完工連絡・クーリングオフ/審査落ち連絡・工事予定案件一覧／経理専用メニュー | [scripts/accounting_notify.py](./scripts/accounting_notify.py)・[scripts/accounting_richmenu.py](./scripts/accounting_richmenu.py) |
 | 新しいリッチメニュー（アポ登録／アポ案件編集／商談案件編集）を今川さんだけで試したい・元に戻したい | [scripts/new_menu_test.py](./scripts/new_menu_test.py)（元に戻すのは scripts/admin_richmenu.py） |
 | 文面（テキストファイル）を営業メンバー全員にLINEで一斉配信したい（年末の「休み中のひとこと」・元日の挨拶＋新年の抱負ボタン。`--to-admin`でテスト） | [scripts/broadcast_text.py](./scripts/broadcast_text.py)・[tools/shuuji/holiday/](./tools/shuuji/holiday/) |
+| 画像（PNG）をLINEの画像メッセージで一斉配信（Supabase公開バケットにアップロード） | [scripts/broadcast_images.py](./scripts/broadcast_images.py) |
 | 文面（テキストファイル）をLINEで1通送りたい（まず今川さんだけにテスト、確認後に --to 名前 --confirm で本番） | [scripts/send_text.py](./scripts/send_text.py) |
 | 代理店中心の週次MT資料（期間指定。全社→代理店ごとに数字・評価・個人評価・予実とラスト1週の必要数）を作りたい（配信はしない） | [tools/shuuji/build_agency_deck.py](./tools/shuuji/build_agency_deck.py)（`python tools/shuuji/build_agency_deck.py 開始日 終了日 出力.pdf --month-end 月末`） |
 | 個人スキルチャート（PDF）から各担当の課題・見込み・アクションプランを作り、朝のカードの3枚目に出したい | [scripts/skill_plan.py](./scripts/skill_plan.py)（入力 tools/shuuji/skill_plan/cards_日付.json → plan_日付.json）。表示は [scripts/daily_mission.py](./scripts/daily_mission.py) の skill_plan_bubble |
