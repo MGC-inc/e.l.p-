@@ -51,6 +51,7 @@
 | 資料PDFを登録済み全員へLINEで一斉配信したい（Supabase weekly-pdcaに上げた公開URLを渡す） | [scripts/broadcast_pdf.py](./scripts/broadcast_pdf.py) |
 | LINE報告とNotionの食い違いの自動点検（毎晩22時の処理の最後に自動実行。例外は tools/shuuji/audit_ignore.txt） | [scripts/report_audit.py](./scripts/report_audit.py)（実績DBの結果列の同期は [scripts/perf_from_deals.py](./scripts/perf_from_deals.py) `--overwrite`。呼び出しは [scripts/report_digest.py](./scripts/report_digest.py) の post_apply） |
 | 誰が何時台にアポを取っているか（個人×時間帯のヒートマップ） | [scripts/apo_hour_heatmap.py](./scripts/apo_hour_heatmap.py) |
+| 契約・工事まわりの食い違い点検（商談DB×施工案件一覧。毎晩の処理に組み込み済み。前回と変わったときだけ今川さんへ） | [scripts/construction_audit.py](./scripts/construction_audit.py) |
 | 経理（臼井さん）への連絡：平日朝の完工連絡・クーリングオフ/審査落ち連絡・工事予定案件一覧／経理専用メニュー | [scripts/accounting_notify.py](./scripts/accounting_notify.py)・[scripts/accounting_richmenu.py](./scripts/accounting_richmenu.py) |
 | 新しいリッチメニュー（アポ登録／アポ案件編集／商談案件編集）を今川さんだけで試したい・元に戻したい | [scripts/new_menu_test.py](./scripts/new_menu_test.py)（元に戻すのは scripts/admin_richmenu.py） |
 | 文面（テキストファイル）を営業メンバー全員にLINEで一斉配信したい（年末の「休み中のひとこと」・元日の挨拶＋新年の抱負ボタン。`--to-admin`でテスト） | [scripts/broadcast_text.py](./scripts/broadcast_text.py)・[tools/shuuji/holiday/](./tools/shuuji/holiday/) |

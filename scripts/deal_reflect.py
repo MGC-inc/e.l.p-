@@ -86,7 +86,7 @@ def base(n: str) -> str:
     return re.sub(r"[（(].*?[）)]", "", n or "").strip()
 
 
-def find(customer: str, closer: str, day: dt.date) -> tuple[dict | None, str]:
+def find(customer: str, closer: str, day: dt.date, res: str = "") -> tuple[dict | None, str]:
     """同じお客様・同じクローザーの、直近の商談を探す。戻り値 (行, 理由)。複数で決められないときは (None, 'ambiguous')。"""
     cands = [p for p in open_rows() if base(prop_text(p, "お客様名")) == base(customer) and prop_text(p, "クローザー") == closer]
     if not cands:
@@ -98,7 +98,13 @@ def find(customer: str, closer: str, day: dt.date) -> tuple[dict | None, str]:
         return same[0], ""
     if len(same) > 1:
         return None, "ambiguous"
-    return sorted(cands, key=d)[-1], ""
+    latest = sorted(cands, key=d)[-1]
+    # 同じ日の商談が無いとき、直近の同名の行を使ってよいのは「まだ結果が出ていない行」と「契約へのクーリングオフ等」だけ。
+    # 失注・契約などで終わった同名の行は、別の日の別の商談（再訪など）として新しい行にする（2026-12-26 中野邸が12/6の失注に吸収されて登録漏れ）
+    old = prop_text(latest, "結果")
+    if old in ("", "商談予定", "保留") or (res in CANCELLED and old == "契約"):
+        return latest, ""
+    return None, ""
 
 
 def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[str], list[str]]:
@@ -127,7 +133,7 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
                 amount = round(float(dl["amount_man"]) * 10000)
             except (TypeError, ValueError):
                 amount = None
-        row, why = find(cust, closer, day)
+        row, why = find(cust, closer, day, res)
         if row is None and not why and res in CANCELLED:
             # クーリングオフ・審査落ちは、今川さんなど別の人が代わりに報告することがある。同名の「契約」の案件が1件だけならそれを更新する（2026-12-21 山下邸）
             same = [p for p in open_rows() if base(prop_text(p, "お客様名")) == base(cust) and prop_text(p, "結果") == "契約"]
