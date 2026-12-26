@@ -35,6 +35,58 @@ def rt(s: str) -> list[dict]:
     return [{"type": "text", "text": {"content": s[i:i + 1900]}} for i in range(0, len(s), 1900)] or [{"type": "text", "text": {"content": ""}}]
 
 
+WEEKDAYS = "月火水木金土日"
+
+
+def parse_revisit_date(text: str, base: dt.date) -> str:
+    """再訪予定の書かれ方（「12/26 16時」「日曜20時」「明後日」「26日」）を日付(YYYY-MM-DD)にする。読めなければ空。
+    base＝報告した日。時刻は日付型の再訪予定日には入れず、元の文は「再訪予定」に残す。"""
+    t = (text or "").translate(str.maketrans("０１２３４５６７８９／", "0123456789/"))
+    m = re.search(r"(\d{1,2})\s*[/月]\s*(\d{1,2})\s*日?", t)
+    try:
+        if m:
+            mo, d = int(m.group(1)), int(m.group(2))
+            y = base.year + (1 if mo < base.month - 6 else 0)
+            return dt.date(y, mo, d).isoformat()
+        if "明後日" in t:
+            return (base + dt.timedelta(days=2)).isoformat()
+        if "明日" in t:
+            return (base + dt.timedelta(days=1)).isoformat()
+        m = re.search(r"(\d)\s*週間(?:以内|後)", t)
+        if m:
+            return (base + dt.timedelta(days=7 * int(m.group(1)))).isoformat()
+        m = re.search(r"([月火水木金土日])曜", t)
+        if m:
+            diff = (WEEKDAYS.index(m.group(1)) - base.weekday()) % 7 or 7
+            return (base + dt.timedelta(days=diff)).isoformat()
+        m = re.search(r"(\d{1,2})\s*日", t)
+        if m:
+            d = int(m.group(1))
+            mo, y = base.month, base.year
+            if d < base.day:
+                mo, y = (1, y + 1) if mo == 12 else (mo + 1, y)
+            return dt.date(y, mo, d).isoformat()
+    except ValueError:
+        return ""
+    return ""
+
+
+def revisit_props(row_props: dict, revisit: str, base: dt.date, history: str = "") -> dict:
+    """再訪予定の文から、再訪予定日（日付）・ハウクリ実施日・後追い履歴（日付が変わったら追記）を作る。"""
+    out: dict = {}
+    d = parse_revisit_date(revisit, base)
+    if not d:
+        return out
+    cur = ((row_props.get("再訪予定日") or {}).get("date") or {}).get("start", "")[:10]
+    if cur != d:
+        out["再訪予定日"] = {"date": {"start": d}}
+        note = f"{base.isoformat()} 報告：再訪予定 {revisit[:40]} → {d}" + (f"（前回 {cur}）" if cur else "")
+        out["後追い履歴"] = {"rich_text": rt((history + "\n" if history else "") + note)}
+    if "ハウクリ" in revisit:
+        out["ハウクリ実施日"] = {"date": {"start": d}}
+    return out
+
+
 def options(prop: str) -> set[str]:
     if "opts" not in _cache:
         ds = notion("GET", f"/data_sources/{DEAL_DS}", None, V)
@@ -179,6 +231,7 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
                     line.append(f"工事予定日 {m.group(1)}/{m.group(2)}")
             if dl.get("revisit") and dl["revisit"] != prop_text(row, "再訪予定"):
                 props["再訪予定"] = {"rich_text": rt(str(dl["revisit"])[:200])}
+                props.update(revisit_props(row["properties"], str(dl["revisit"]), day, prop_text(row, "後追い履歴")))
                 line.append(f"再訪予定 {dl['revisit']}")
             if old != res and not allowed:
                 todo.append(f"{cust}（{closer}）：Notionは「{old}」、報告は「{res}」。逆戻りになるため反映していません")
@@ -204,6 +257,7 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
         }
         if dl.get("revisit"):
             props["再訪予定"] = {"rich_text": rt(str(dl["revisit"])[:200])}
+            props.update(revisit_props({}, str(dl["revisit"]), day))
         if appo:
             props["アポインター"] = {"select": {"name": appo}}
         ag = agency_of(closer)
