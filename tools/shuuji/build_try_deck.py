@@ -538,6 +538,77 @@ def build(out):
     fig.text(0.60, 0.30, S.wrap(f"12月の予算（TRY {try_bud12:.0f}万円。うち山川さん78万円は離脱で未使用）は、実績ペース（月{base_net:.1f}件×{unit_try:.0f}万円＝約{base_net*unit_try:.0f}万円）と近い水準。2月以降は件数×客単価で組み直し、全社の月次目標が確定したら比率を埋める。", 30, 6), fontsize=10.5, color=INK, va="top")
     S.save(pdf, fig)
 
+    # ---------- 15 裏付け施策 ----------
+    fig = page("裏付けの施策：クーリングオフ対策と年始の立ち上がり", "今川さん方針（2026-12-26）")
+    meas = [
+        ("① クーリングオフ対策（最優先）", "取消率39%を下げれば、同じ契約数でも純契約が増える。柚木さんの5件安定の主な裏付け。クロージング後の確認・契約書の説明・契約後フォローを型にする"),
+        ("② 年始最初のクローザーMT", "年末年始でトークがなまるため、最初の週のMTに時間を割く。年末までの課題の復習・対策・ポイント確認（取消の出た案件、失注・保留の理由）"),
+        ("③ ホームページ整備（裏側）", "1月から施工実績やトピックスを更新する流れを構築。商談時・契約後の安心材料（クーリングオフ・審査落ちの低下、商談の質）につなげる"),
+        ("④ 柚木さん+2案の前提", "アポは大島さん・瓜生さんの分も柚木さんが中心に消化。成約率25%（クーリングオフ対策後の純契約ベース）を置く"),
+    ]
+    for i, (h, b) in enumerate(meas):
+        yy = 0.80 - i * 0.19
+        S.card(fig, 0.05, yy - 0.15, 0.90, 0.17, color=BG)
+        fig.text(0.07, yy - 0.07, h, fontsize=13.5, fontweight="bold", color=NAVY, va="center")
+        fig.text(0.36, yy - 0.07, S.wrap(b, 44, 3), fontsize=11.5, color=INK, va="center")
+    S.save(pdf, fig)
+
+    # ---------- 16 2月1,500万円の計算式 ----------
+    def apo_conv(who, ms_):
+        a = sum(pm(perf, who, m, "アポ数") for m in ms_)
+        d = len([r for r in deals if r.get("アポインター") == who and r.get("結果") in RES and mon(r) in ms_])
+        return d / a if a else 0, a, d
+    c_h, a_h, d_h = apo_conv("平井", MONTHS)
+    c_f, a_f, d_f = apo_conv("福本豊樹", ["2026-11", "2026-12"])
+    ref = (c_h + c_f) / 2
+    Q = 0.7
+    CR = 0.25
+    unit = unit_try
+    oshima_day = pm(perf, "大島", "2026-12", "アポ数") / max(days(perf, "大島", "2026-12"), 1)
+    uryu_day = pm(perf, "瓜生", "2026-12", "アポ数") / max(days(perf, "瓜生", "2026-12"), 1)
+    WD = 20
+    apo_new = (oshima_day + uryu_day) * WD
+    s_add = apo_new * ref * Q            # 質0.7掛けした商談数（柚木が消化）
+    s_yz = shodan_try                    # 柚木の現状商談（月）
+    s_ad = 15                            # 安達：12/13〜26の7件ペース（週3.5件）
+    eff = s_yz + s_ad + s_add
+    sales = unit * CR * eff
+    target = 1500
+    need_eff = target / (unit * CR)
+    gap = need_eff - eff
+    fig = page("2月1,500万円（関西）になる計算式", "柚木+2案ベース／成約率25％／大島・瓜生のアポは柚木さん中心で消化")
+    S.card(fig, 0.04, 0.60, 0.92, 0.25, color=BG)
+    fig.text(0.06, 0.82, "売上（万円）＝ 客単価 × 成約率 × ｛ 柚木の商談数 ＋ 安達の商談数 ＋ 質係数 × 大島・瓜生由来の商談数 ｝", fontsize=14, fontweight="bold", color=NAVY, va="top")
+    fig.text(0.06, 0.755, f"大島・瓜生由来の商談数 ＝（大島 {oshima_day:.1f}件/日 ＋ 瓜生 {uryu_day:.1f}件/日）× 稼働{WD}日 × 商談化率（平井さん・福本豊樹さんの平均）", fontsize=11.5, color=INK, va="top")
+    fig.text(0.06, 0.715, f"客単価 {unit:.0f}万円（TRY純契約の平均）／成約率 {CR*100:.0f}%（クーリングオフ対策後の純契約ベース）／質係数 {Q}（平井さん・福本豊樹さんの0.7掛け）", fontsize=11.5, color=INK, va="top")
+    fig.text(0.06, 0.675, f"必要な『有効商談数』＝ {target:,}万円 ÷（{unit:.0f}万円 × {CR*100:.0f}%）＝ {need_eff:.1f}件／月", fontsize=12.5, fontweight="bold", color=RED, va="top")
+    rows = [["項目", "計算", "月の商談数"],
+            ["柚木（現状）", f"10〜12月の月平均", f"{s_yz:.1f}"],
+            ["安達（12/13〜26の週3.5件ペース）", "7件÷2週×4.3週≒15", f"{s_ad:.0f}"],
+            ["大島・瓜生由来（質0.7掛け）", f"{apo_new:.0f}アポ×商談化率{ref*100:.1f}%×0.7", f"{s_add:.1f}"],
+            ["有効商談数 合計", "", f"{eff:.1f}"],
+            ["売上見込み（万円）", f"{eff:.1f}×{CR*100:.0f}%×{unit:.0f}", f"{sales:.0f}"],
+            [f"1,500万円との差", f"必要{need_eff:.1f}－現状{eff:.1f}", f"{gap:+.1f}件（{(sales-target):+.0f}万円）"]]
+    tb = fig.add_axes([0.05, 0.12, 0.55, 0.45]); tb.axis("off")
+    t = tb.table(cellText=rows[1:], colLabels=rows[0], loc="upper center", cellLoc="center", colWidths=[0.42, 0.38, 0.20])
+    t.auto_set_font_size(False); t.set_fontsize(10.5); t.scale(1, 2.0)
+    for (r_, c_), cell in t.get_celld().items():
+        cell.set_edgecolor(LINE)
+        if r_ == 0:
+            cell.set_facecolor(NAVY); cell.get_text().set_color("white")
+        if r_ in (5, 6):
+            cell.set_facecolor("#FFF4CC")
+    fig.text(0.64, 0.55, "参照した実績（商談DB・日報）", fontsize=11.5, fontweight="bold", color=NAVY)
+    bullets(fig, 0.64, 0.51, [
+        f"・平井さん：アポ{a_h:.0f}件→商談{d_h}件（{c_h*100:.1f}%）",
+        f"・福本豊樹さん：アポ{a_f:.0f}件→商談{d_f}件（{c_f*100:.1f}%）。商談DBにはクローザー分が少なく、実際より低く出ている可能性",
+        f"・大島さん {oshima_day:.1f}件/日、瓜生さん {uryu_day:.1f}件/日（12月・各5日の実績）",
+        f"・柚木+2案の必要商談は成約率25%で 7件÷25%＝28件。安達さん5件は20件",
+        f"・つまり +2案の12契約には有効商談{12/CR:.0f}件が必要。見込みは{eff:.0f}件で、残り約{12/CR-eff:.0f}件は自アポ・アポインターの供給で埋める",
+    ], size=10.5, gap=0.055, width=34)
+    foot(fig, "質係数0.7・成約率25%・稼働20日は今川さん指定／想定。商談化率は直近の実績から算出（福本豊樹さんは観測数が少ない）")
+    S.save(pdf, fig)
+
     pdf.close()
     print("出力:", out, "ページ数:", n[0])
 
