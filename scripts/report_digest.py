@@ -190,6 +190,10 @@ def post_apply(today: dt.date) -> None:
         subprocess.run([py, os.path.join(HERE, "report_audit.py"), "--since", (today - dt.timedelta(days=2)).isoformat(), "--push"], check=False, timeout=600)
     except Exception as e:  # noqa: BLE001
         print(f"自動点検に失敗: {e}")
+    try:   # アポ報告の時刻をログに残す（時間帯別の資料で、LINEの保存期間を過ぎてもさかのぼれるように）
+        subprocess.run([py, os.path.join(HERE, "apo_hour_heatmap.py"), "--sync"], check=False, timeout=600)
+    except Exception as e:  # noqa: BLE001
+        print(f"アポ時刻のログ追記に失敗: {e}")
     try:   # 契約・工事まわり（商談DB×施工案件一覧）の点検。前回と変わったときだけ今川さんへ
         subprocess.run([py, os.path.join(HERE, "construction_audit.py"), "--push"], check=False, timeout=600)
     except Exception as e:  # noqa: BLE001

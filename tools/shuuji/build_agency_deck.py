@@ -182,48 +182,56 @@ def kpi(fig, x, y, w, h, label, value, sub="", color=S.NAVY):
 
 # ---- メイン ----
 def hour_pages(pdf, pe, nxt):
-    """時間帯別のアポ件数（個人別ヒートマップ。色が濃いほど件数が多い）。直近4週ぶん。2026-12-26 今川さん指示で、週次資料に追加。
-    アポ報告グループの投稿時刻を、アポを取った時刻として数える。取得「率」は、時間帯別の訪問数が無いため出せない。"""
-    import numpy as np
+    """時間帯別のアポ件数（個人別ヒートマップ。色が濃いほど件数が多い）。平日と土日を分け、のちに契約になったアポも出す。
+    2026-12-26 今川さん指示。対象期間は、データが残っている最初の日（LINE保存は11/21以降＋毎晩のログ）から資料の最終日まで。
+    アポ報告が上がった時間をもとに算出（実際の取得時刻とずれる場合あり）。取得「率」は、時間帯別の訪問数が無いため出せない。"""
     import apo_hour_heatmap as H
-    since = (pe - dt.timedelta(days=27)).isoformat()
-    data = H.collect(since, pe.isoformat())
-    hours = list(range(9, 21))
-    people = sorted(data, key=lambda n: -sum(data[n].values()))
-    people = [x for x in people if sum(data[x].values()) >= 3]
-    if not people:
+    since = "2026-10-26"
+    es = H.entries(since, pe.isoformat())
+    if not es:
         return
-    team = [sum(data[x].get(h, 0) for x in people) for h in hours]
-    per_page = 18
-    for pg in range(0, len(people), per_page):
-        chunk = people[pg:pg + per_page]
-        fig = S.slide(None, "時間帯別のアポ件数（誰がどの時間に取っているか）",
-                      f"{(pe - dt.timedelta(days=27)).month}/{(pe - dt.timedelta(days=27)).day}〜{pe.month}/{pe.day}の4週間" + (f"（{pg // per_page + 1}）" if len(people) > per_page else ""), nxt())
-        ax = fig.add_axes([0.11, 0.10, 0.50, 0.72])
-        grid = H.draw(ax, chunk, data, hours, fs=10)
-        fig.text(0.11, 0.075, "色が濃いほど件数が多い／太字はその人のピーク／名前の（　）は合計", fontsize=10, color=S.SUB)
-        # 右上: 時間帯ごとの全体の件数
-        ax2 = fig.add_axes([0.68, 0.56, 0.29, 0.22])
-        peak = max(team) or 1
-        ax2.bar(range(len(hours)), team, color=[S.NAVY if v == max(team) else "#9DB7D5" for v in team], width=0.7)
-        for i, v in enumerate(team):
-            ax2.text(i, v + peak * 0.03, str(v), ha="center", fontsize=9, fontweight="bold" if v == max(team) else "normal")
-        ax2.set_xticks(range(len(hours)), [str(h) for h in hours], fontsize=9)
-        ax2.set_yticks([]); ax2.set_ylim(0, peak * 1.2)
-        for sp in ("top", "right", "left"):
-            ax2.spines[sp].set_visible(False)
-        fig.text(0.68, 0.81, "時間帯ごとの全体の件数（時）", fontsize=11, color=S.SUB)
-        # 右下: 得意な時間帯（上位2つ）
-        fig.text(0.68, 0.50, "得意な時間帯（その人の多い上位2つ）", fontsize=11.5, fontweight="bold", color=S.INK, va="top")
-        y = 0.465
-        step = min(0.03, 0.36 / max(len(chunk), 1))
-        for x, row in zip(chunk, grid):
-            top = sorted(range(len(hours)), key=lambda j: -row[j])[:2]
-            txt = "・".join(f"{hours[j]}時台{row[j]}件" for j in top if row[j])
-            fig.text(0.68, y, x, fontsize=10, fontweight="bold", color=S.NAVY, va="top")
-            fig.text(0.745, y, txt, fontsize=10, color=S.INK, va="top")
-            y -= step
-        S.save(pdf, fig)
+    first = min(e["day"] for e in es)
+    contracts = H.contract_set((dt.date.fromisoformat(since) - dt.timedelta(days=5)).isoformat())
+    d0 = dt.date.fromisoformat(first)
+    hours = list(range(9, 21))
+    for label, wk in (("平日（月〜金）", False), ("土日", True)):
+        cnt, con = H.tally(es, contracts, wk)
+        people = [x for x in sorted(cnt, key=lambda n: -sum(cnt[n].values())) if sum(cnt[x].values()) >= (1 if wk else 3)]
+        if not people:
+            continue
+        days = {e["day"] for e in es if (dt.date.fromisoformat(e["day"]).weekday() >= 5) == wk}
+        tot = sum(sum(cnt[x].values()) for x in people)
+        ctot = sum(sum(con[x].values()) for x in people)
+        team = [sum(cnt[x].get(h, 0) for x in people) for h in hours]
+        per_page = 14
+        for pg in range(0, len(people), per_page):
+            chunk = people[pg:pg + per_page]
+            fig = S.slide(None, f"時間帯別のアポ件数【{label}】", f"{d0.month}/{d0.day}〜{pe.month}/{pe.day}" + (f"（{pg // per_page + 1}）" if len(people) > per_page else ""), nxt())
+            fig.text(0.04, 0.845, f"対象期間：{d0.year}/{d0.month}/{d0.day}〜{pe.month}/{pe.day}　{label}の稼働 {len(days)}日／アポ報告 {tot}件／うち契約につながったアポ {ctot}件", fontsize=12, fontweight="bold", color=S.INK)
+            ax = fig.add_axes([0.11, 0.13, 0.50, 0.68])
+            grid = H.draw(ax, chunk, cnt, hours, fs=10, con=con)
+            fig.text(0.11, 0.10, "色が濃いほど件数が多い／太字＝その人のピーク／青字「契」＝のちに契約になったアポ（クーリングオフ・審査落ちは除く）", fontsize=9.5, color=S.SUB)
+            ax2 = fig.add_axes([0.68, 0.56, 0.29, 0.22])
+            peak = max(team) or 1
+            ax2.bar(range(len(hours)), team, color=[S.NAVY if v == max(team) else "#9DB7D5" for v in team], width=0.7)
+            for i, v in enumerate(team):
+                ax2.text(i, v + peak * 0.03, str(v), ha="center", fontsize=9, fontweight="bold" if v == max(team) else "normal")
+            ax2.set_xticks(range(len(hours)), [str(h) for h in hours], fontsize=9)
+            ax2.set_yticks([]); ax2.set_ylim(0, peak * 1.2)
+            for sp in ("top", "right", "left"):
+                ax2.spines[sp].set_visible(False)
+            fig.text(0.68, 0.81, f"時間帯ごとの全体の件数（時・{label}）", fontsize=11, color=S.SUB)
+            fig.text(0.68, 0.50, "得意な時間帯（その人の多い上位2つ）", fontsize=11.5, fontweight="bold", color=S.INK, va="top")
+            y, step = 0.465, min(0.03, 0.36 / max(len(chunk), 1))
+            for x, row in zip(chunk, grid):
+                top = sorted(range(len(hours)), key=lambda j: -row[j])[:2]
+                fig.text(0.68, y, x, fontsize=10, fontweight="bold", color=S.NAVY, va="top")
+                fig.text(0.745, y, "・".join(f"{hours[j]}時台{row[j]}件" for j in top if row[j]), fontsize=10, color=S.INK, va="top")
+                y -= step
+            fig.text(0.03, 0.062, "※ アポ報告が上がった時間をもとに算出しています（実際にアポを取った時刻とは、ずれる場合があります）。" +
+                     ("土日にアポ報告が無い人は除いています。" if wk else "平日のアポ報告が3件未満の人は除いています。"), fontsize=8.5, color=S.RED)
+            fig.text(0.03, 0.04, "LINEの発言は11/21以降のみ保存のため、10/26〜11/22は含みません（毎晩ログに残すので、今後はさかのぼれます）。", fontsize=8.5, color=S.RED)
+            S.save(pdf, fig)
 
 
 def build(ps, pe, month_end, out):
