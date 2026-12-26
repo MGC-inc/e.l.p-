@@ -31,6 +31,18 @@ def _member_options() -> set[str]:
     return {o["name"] for o in ds["properties"]["メンバー"]["select"]["options"]}
 
 
+def _nippo_override() -> set[tuple[str, str]]:
+    """アポ報告と日報のアポ数が食い違った日のうち、「日報ベースで登録」と決めたもの（名前 YYYY-MM-DD を1行ずつ）。"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "shuuji", "apo_nippo_override.txt")
+    out = set()
+    if os.path.exists(path):
+        for ln in open(path, encoding="utf-8"):
+            parts = ln.split("#")[0].split()
+            if len(parts) == 2:
+                out.add((parts[0], parts[1]))
+    return out
+
+
 def reflect_apo(apo: dict, day: dt.date, dry: bool = False) -> tuple[list[str], list[str]]:
     done, todo = [], []
     items = [(k[0], v) for k, v in apo.items() if k[1] == day]
@@ -60,6 +72,8 @@ def reflect_apo(apo: dict, day: dt.date, dry: bool = False) -> tuple[list[str], 
             continue
         n_lines = RP.apo_count(v)
         nip = v["nippo"]
+        if nip and nip.get("アポ数") is not None and nip["アポ数"] != n_lines and (name, day.isoformat()) in _nippo_override():
+            n_lines = nip["アポ数"]   # 今川さんが「日報ベースで」と決めた日は、日報のアポ数を使う（tools/shuuji/apo_nippo_override.txt）
         if nip and nip.get("アポ数") is not None and nip["アポ数"] != n_lines:
             todo.append(f"{name}：お客様名は{n_lines}件、日報は{nip['アポ数']}件で食い違うため登録していません")
             continue

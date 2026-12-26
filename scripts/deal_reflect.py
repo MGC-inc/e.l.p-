@@ -104,6 +104,8 @@ def find(customer: str, closer: str, day: dt.date, res: str = "") -> tuple[dict 
     old = prop_text(latest, "結果")
     if old in ("", "商談予定", "保留") or (res in CANCELLED and old == "契約"):
         return latest, ""
+    if f"{day.isoformat()} " in prop_text(latest, "結果履歴"):   # この日の報告は、すでにその行に反映済み（再処理で二重に行を作らない。2026-12-26 塚本邸）
+        return latest, ""
     return None, ""
 
 

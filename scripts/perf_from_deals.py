@@ -73,7 +73,8 @@ def desired(frm: dt.date) -> tuple[dict, list[str]]:
                 add(d, appo or closer, a_key)
             if base_res == "契約":
                 if amt <= 0:
-                    todo.append(f"{cust}（{closer}）{d}：契約ですが売上金額が空のため、実績DBの金額は入れていません")
+                    if res == "契約":   # クーリングオフ・審査落ちで終わった案件は、金額が空でも毎晩の要確認には出さない（贄田邸 2026-12-26）
+                        todo.append(f"{cust}（{closer}）{d}：契約ですが売上金額が空のため、実績DBの金額は入れていません")
                 else:
                     add(d, closer, "契約金額（万円）", half)
                     if appo and not same:

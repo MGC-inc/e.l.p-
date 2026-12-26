@@ -181,6 +181,51 @@ def kpi(fig, x, y, w, h, label, value, sub="", color=S.NAVY):
 
 
 # ---- メイン ----
+def hour_pages(pdf, pe, nxt):
+    """時間帯別のアポ件数（個人別ヒートマップ。色が濃いほど件数が多い）。直近4週ぶん。2026-12-26 今川さん指示で、週次資料に追加。
+    アポ報告グループの投稿時刻を、アポを取った時刻として数える。取得「率」は、時間帯別の訪問数が無いため出せない。"""
+    import numpy as np
+    import apo_hour_heatmap as H
+    since = (pe - dt.timedelta(days=27)).isoformat()
+    data = H.collect(since, pe.isoformat())
+    hours = list(range(9, 21))
+    people = sorted(data, key=lambda n: -sum(data[n].values()))
+    people = [x for x in people if sum(data[x].values()) >= 3]
+    if not people:
+        return
+    team = [sum(data[x].get(h, 0) for x in people) for h in hours]
+    per_page = 18
+    for pg in range(0, len(people), per_page):
+        chunk = people[pg:pg + per_page]
+        fig = S.slide(None, "時間帯別のアポ件数（誰がどの時間に取っているか）",
+                      f"{(pe - dt.timedelta(days=27)).month}/{(pe - dt.timedelta(days=27)).day}〜{pe.month}/{pe.day}の4週間" + (f"（{pg // per_page + 1}）" if len(people) > per_page else ""), nxt())
+        ax = fig.add_axes([0.11, 0.10, 0.50, 0.72])
+        grid = H.draw(ax, chunk, data, hours, fs=10)
+        fig.text(0.11, 0.075, "色が濃いほど件数が多い／太字はその人のピーク／名前の（　）は合計", fontsize=10, color=S.SUB)
+        # 右上: 時間帯ごとの全体の件数
+        ax2 = fig.add_axes([0.68, 0.56, 0.29, 0.22])
+        peak = max(team) or 1
+        ax2.bar(range(len(hours)), team, color=[S.NAVY if v == max(team) else "#9DB7D5" for v in team], width=0.7)
+        for i, v in enumerate(team):
+            ax2.text(i, v + peak * 0.03, str(v), ha="center", fontsize=9, fontweight="bold" if v == max(team) else "normal")
+        ax2.set_xticks(range(len(hours)), [str(h) for h in hours], fontsize=9)
+        ax2.set_yticks([]); ax2.set_ylim(0, peak * 1.2)
+        for sp in ("top", "right", "left"):
+            ax2.spines[sp].set_visible(False)
+        fig.text(0.68, 0.81, "時間帯ごとの全体の件数（時）", fontsize=11, color=S.SUB)
+        # 右下: 得意な時間帯（上位2つ）
+        fig.text(0.68, 0.50, "得意な時間帯（その人の多い上位2つ）", fontsize=11.5, fontweight="bold", color=S.INK, va="top")
+        y = 0.465
+        step = min(0.03, 0.36 / max(len(chunk), 1))
+        for x, row in zip(chunk, grid):
+            top = sorted(range(len(hours)), key=lambda j: -row[j])[:2]
+            txt = "・".join(f"{hours[j]}時台{row[j]}件" for j in top if row[j])
+            fig.text(0.68, y, x, fontsize=10, fontweight="bold", color=S.NAVY, va="top")
+            fig.text(0.745, y, txt, fontsize=10, color=S.INK, va="top")
+            y -= step
+        S.save(pdf, fig)
+
+
 def build(ps, pe, month_end, out):
     ms = ps.replace(day=1)
     perf, budget = fetch(ps, pe, ms)
@@ -347,6 +392,12 @@ def build(ps, pe, month_end, out):
         fig.text(0.035, 0.115, "考え方：残り＝月予算－月の実質売上。クローザーは本人の平均契約単価で割った必要な契約件数、アポインターは1アポ7.5万円で割った必要なアポ数。", fontsize=11, color=S.INK)
         fig.text(0.035, 0.08, "個人ごとの「あと何件」は、各代理店の個人ページに載せています。", fontsize=11, color=S.INK)
         S.save(pdf, fig)
+
+        # 時間帯別のアポ件数（直近4週）
+        try:
+            hour_pages(pdf, pe, nxt)
+        except Exception as e:  # noqa: BLE001
+            print(f"時間帯別ページは作れませんでした（資料は続けます）: {e}")
 
         # 代理店ごと
         for a in AGENCY_ORDER:

@@ -28,7 +28,7 @@ def sb(path: str) -> list:
         return json.load(r)
 
 
-def collect(since: str) -> dict:
+def collect(since: str, until: str | None = None) -> dict:
     """{名前: {時: 件数}}。同じ日に同じお客様を2回報告したものは、早いほうだけ数える。"""
     rows, off = [], 0
     while True:
@@ -50,6 +50,8 @@ def collect(since: str) -> dict:
     for (name, day), v in parsed.items():
         if not name or name.startswith("?"):
             continue
+        if until and day and day.isoformat() > until:
+            continue
         seen = set()
         for hhmm, cust, n, goal in v["lines"]:
             k = RP.norm(cust)
@@ -58,6 +60,28 @@ def collect(since: str) -> dict:
             seen.add(k)
             out[name][int(hhmm[:2])] += 1
     return out
+
+
+def draw(ax, people: list, data: dict, hours: list, fs: float = 10):
+    """行＝人、列＝時間帯。色は件数そのもの（多いほど濃い）。その人のピークは太字。"""
+    import numpy as np
+    grid = [[data[p].get(h, 0) for h in hours] for p in people]
+    arr = np.array(grid, dtype=float)
+    vmax = max(float(arr.max()), 1.0) if arr.size else 1.0
+    ax.imshow(arr, cmap="Reds", aspect="auto", vmin=0, vmax=vmax)
+    ax.set_xticks(range(len(hours)), [f"{h}時" for h in hours], fontsize=fs)
+    ax.set_yticks(range(len(people)), [f"{p}（計{int(sum(r))}件）" for p, r in zip(people, grid)], fontsize=fs)
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0)
+    for i, row in enumerate(grid):
+        top = max(row) if row else 0
+        for j, v in enumerate(row):
+            if v:
+                ax.text(j, i, str(v), ha="center", va="center", fontsize=fs, fontweight="bold" if v == top else "normal",
+                        color="white" if v >= vmax * 0.5 else "#222")
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    return grid
 
 
 def main() -> None:
@@ -74,25 +98,12 @@ def main() -> None:
     hours = list(range(9, 21))
     people = sorted(data, key=lambda n: -sum(data[n].values()))
     people = [p for p in people if sum(data[p].values()) >= 3]
-    grid = [[data[p].get(h, 0) for h in hours] for p in people]
-    tot = [sum(r) for r in grid]
     fig_h = max(4, 0.42 * len(people) + 2.2)
     fig, ax = plt.subplots(figsize=(13, fig_h))
-    import numpy as np
-    arr = np.array(grid, dtype=float)
-    share = arr / np.maximum(arr.sum(axis=1, keepdims=True), 1)   # その人のアポ全体に占める割合（色の濃さ）
-    ax.imshow(share, cmap="YlOrRd", aspect="auto", vmin=0, vmax=max(0.35, share.max()))
-    ax.set_xticks(range(len(hours)), [f"{h}時" for h in hours])
-    ax.set_yticks(range(len(people)), [f"{p}（計{t}件）" for p, t in zip(people, tot)])
-    ax.xaxis.tick_top()
-    for i, row in enumerate(grid):
-        top = max(row) if row else 0
-        for j, v in enumerate(row):
-            if v:
-                ax.text(j, i, str(v), ha="center", va="center", fontsize=10, fontweight="bold" if v == top else "normal",
-                        color="white" if share[i][j] > 0.28 else "#222")
+    grid = draw(ax, people, data, hours)
+    tot = [sum(r) for r in grid]
     team = [sum(r[j] for r in grid) for j in range(len(hours))]
-    ax.set_title(f"時間帯別のアポ件数（個人別）  {a.since}〜　色＝その人のアポ全体に占める割合、太字＝その人のピーク", fontsize=12, pad=30)
+    ax.set_title(f"時間帯別のアポ件数（個人別）  {a.since}〜　色が濃いほど件数が多い、太字＝その人のピーク", fontsize=12, pad=30)
     fig.text(0.5, 0.005, "全体： " + "　".join(f"{h}時 {t}件" for h, t in zip(hours, team) if t), ha="center", fontsize=10)
     plt.tight_layout(rect=(0, 0.02, 1, 1))
     plt.savefig(a.out, dpi=140)
