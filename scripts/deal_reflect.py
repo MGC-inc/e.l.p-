@@ -98,7 +98,11 @@ def norm_name(n: str) -> str:
     return (n or "").replace("斉", "齊").replace("齋", "齊").replace("澤", "沢").replace("邉", "辺").replace("邊", "辺").replace("　", "").replace(" ", "").strip()
 
 
-ALIAS = {"鈴木": "鈴木虎春"}   # 稼働中の「鈴木」は鈴木虎春さんだけ（旧在籍の「鈴木」の選択肢に当たらないように）
+ALIAS = {"鈴木": "鈴木虎春", "西の福本": "福本豊樹", "西福本": "福本豊樹", "福本豊": "福本豊樹", "福本豊さん": "福本豊樹"}   # 稼働中の「鈴木」は鈴木虎春さんだけ（旧在籍の「鈴木」の選択肢に当たらないように）
+
+
+_kansai_area = [False]
+KANSAI = re.compile(r"西宮|芦屋|尼崎|神戸|大阪|堺|吹田|豊中|宝塚|伊丹|川西|京都|兵庫|奈良|明石|姫路|枚方|東大阪|茨木|高槻|箕面|池田|三田|加古川|関西")
 
 
 def pick_option(prop: str, raw: str) -> str:
@@ -107,6 +111,8 @@ def pick_option(prop: str, raw: str) -> str:
     if not raw:
         return ""
     raw = ALIAS.get(raw, raw)
+    if prop == "アポインター" and raw == "福本" and _kansai_area[0]:
+        raw = "福本豊樹"   # 関西の商談の「福本アポ」は福本豊樹さん（福本凌さんは東海。2026-12-29 今川さん指示）
     opts = options(prop)
     for o in opts:
         if norm_name(o) == raw:
@@ -241,7 +247,9 @@ def reflect(deals: list[dict], day: dt.date, dry: bool = False) -> tuple[list[st
                 done.append(f"更新：{cust}（{closer}）" + "／".join(line))
             continue
         # 新規作成
+        _kansai_area[0] = bool(KANSAI.search(f"{dl.get('area') or ''}{cust}"))
         appo = pick_option("アポインター", dl.get("appointer") or "")
+        _kansai_area[0] = False
         dt_start = f"{day.isoformat()}"
         m = re.search(r"(\d{1,2})\s*時(?:\s*(\d{1,2})\s*分|半)?", dl.get("time") or "")
         if m:

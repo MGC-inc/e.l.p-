@@ -148,6 +148,11 @@ def build(out):
         all_bud[r.get("年月（YYYY-MM）")] += r.get("予算（万円）") or 0
     try_bud12 = sum(bud[("2026-12", w)] for w in TRY)
 
+    ALL_T = [4000, 6500, 8000, 10000]   # 全社の月次目標（万円）2026-12-29 今川さん
+    KAN_T = [1000, 1500, 2500, 3000]    # 関西全体の月次目標（万円）
+    import deal_reflect as DR
+    kan_rows = [r for r in deals if r.get("結果") in RES and DR.KANSAI.search(f"{r.get('エリア') or ''}{r.get('お客様名') or ''}")]
+    kan_m = {m: fun([r for r in kan_rows if mon(r) == m]) for m in MONTHS}
     # ---------- 1 表紙・要約 ----------
     fig = page("TRYGROUP 予実管理資料", "2026-12-26 作成／打合せ用（TRY代表・今川・兼松）")
     fig.text(0.05, 0.84, "柚木：毎月5契約で安定（2月から+2案＝7）／安達：1月3 → 2月5 → 3月6 → 4月6（上限は1人月8契約）", fontsize=17, fontweight="bold", color=NAVY)
@@ -237,13 +242,13 @@ def build(out):
     fig = page("傾向から見える課題", "月ごとの動き → 何が課題か")
     mm = MONTHS
     panels = [
-        ("アポ数（TRY4名の日報）", [apo_try[m] for m in mm], "{:.0f}", NAVY,
+        ("アポ数（件/月・TRY4名の日報）", [apo_try[m] for m in mm], "{:.0f}件", NAVY,
          f"アポ {int(apo_try[mm[0]])}→{int(apo_try[mm[2]])}件と減少 → 商談の元が減っている（山川さん離脱・安達さんのクローザー化）"),
-        ("商談数（TRYクローザー）", [trym[m]["n"] for m in mm], "{:.0f}", BLUE,
+        ("商談数（件/月・TRYクローザー）", [trym[m]["n"] for m in mm], "{:.0f}件", BLUE,
          f"商談は{trym[mm[0]]['n']}→{trym[mm[1]]['n']}→{trym[mm[2]]['n']}件。アポが減っても商談は保てたが、柚木さん1人に集中"),
-        ("クーリングオフ率（取消÷契約）%", [trym[m]["co"] * 100 for m in mm], "{:.0f}%", RED,
+        ("クーリングオフ率（％・取消÷契約）", [trym[m]["co"] * 100 for m in mm], "{:.0f}%", RED,
          f"取消率 {trym[mm[0]]['co']*100:.0f}→{trym[mm[1]]['co']*100:.0f}→{trym[mm[2]]['co']*100:.0f}%と月で大きく振れる。安定して下げる仕組み（契約後フォロー）が無い"),
-        ("純契約件数", [trym[m]["net"] for m in mm], "{:.0f}", GREEN,
+        ("純契約（件/月）", [trym[m]["net"] for m in mm], "{:.0f}件", GREEN,
          f"純契約 {trym[mm[0]]['net']}→{trym[mm[1]]['net']}→{trym[mm[2]]['net']}件と増加。ただし11月は商談{trym[mm[1]]['n']}件でも取消{trym[mm[1]]['can']}件で純契約{trym[mm[1]]['net']}件。取消を減らせば商談数以上に純契約が伸びる"),
     ]
     for i, (ttl, vals, fmt, col, msg) in enumerate(panels):
@@ -269,11 +274,11 @@ def build(out):
     ax.text(0.2, 3, "TRYは\n商談DBに\n記録なし", ha="center", fontsize=9, color=SUB)
     ax.text(1.2, 3, "TRYは\n商談DBに\n記録なし", ha="center", fontsize=9, color=SUB)
     for i, m in enumerate(ms):
-        ax.text(i - 0.2, allm[m]["net"] + 0.4, str(allm[m]["net"]), ha="center", fontsize=10, color=SUB)
+        ax.text(i - 0.2, allm[m]["net"] + 0.4, f"{allm[m]['net']}件", ha="center", fontsize=10, color=SUB)
         if i >= 2:
-            ax.text(i + 0.2, try_n[i] + 0.4, str(try_n[i]), ha="center", fontsize=10, color=NAVY, fontweight="bold")
+            ax.text(i + 0.2, try_n[i] + 0.4, f"{try_n[i]}件", ha="center", fontsize=10, color=NAVY, fontweight="bold")
     ax.set_xticks(x); ax.set_xticklabels([m[5:] + "月" for m in ms]); ax.legend(frameon=False, fontsize=10)
-    ax.set_title("純契約件数（商談日の月）", fontsize=12, color=INK, loc="left")
+    ax.set_title("純契約（単位：件/月、商談日の月）", fontsize=12, color=INK, loc="left")
     ax2 = fig.add_axes([0.55, 0.18, 0.40, 0.58]); axstyle(ax2)
     xs = np.arange(len(MONTHS))
     ax2.bar(xs - 0.2, [allm[m]["amt"] for m in MONTHS], 0.38, color=GRAY, label="全社")
@@ -282,7 +287,7 @@ def build(out):
         ax2.text(i + 0.2, trym[m]["amt"] + 60, f"{trym[m]['amt']:.0f}\n({share_a[m]*100:.0f}%)", ha="center", fontsize=9.5, color=TEAL)
         ax2.text(i - 0.2, allm[m]["amt"] + 60, f"{allm[m]['amt']:.0f}", ha="center", fontsize=9.5, color=SUB)
     ax2.set_xticks(xs); ax2.set_xticklabels([m[5:] + "月" for m in MONTHS]); ax2.legend(frameon=False, fontsize=10)
-    ax2.set_title("純売上（万円・カッコ内は全社に占めるTRY）", fontsize=12, color=INK, loc="left")
+    ax2.set_title("純売上（単位：万円/月、カッコ内＝全社に占めるTRY％）", fontsize=12, color=INK, loc="left")
     jr = {m: sum((r.get("実質売上（万円）") or 0) for r in perf if (r.get("実績日") or "")[:7] == m and r.get("メンバー") in TRY) for m in ms}
     fig.text(0.06, 0.84, f"TRYの商談は10月から商談DBで追える。全社シェア（件数）：10月 {share_n['2026-10']*100:.0f}%／11月 {share_n['2026-11']*100:.0f}%／12月 {share_n['2026-12']*100:.0f}%", fontsize=11.5, color=INK)
     fig.text(0.06, 0.80, "（8〜9月の参考）日報ベースの実質売上（按分後・取消控除後）TRY4名計： " + "／".join(f"{m[5:]}月 {jr[m]:.0f}万円" for m in ms), fontsize=11, color=SUB)
@@ -299,12 +304,12 @@ def build(out):
         ax.bar(np.arange(3), v, bottom=bot, color=cols[w], label=w, width=0.55)
         for i in range(3):
             if v[i] >= 6:
-                ax.text(i, bot[i] + v[i] / 2, f"{int(v[i])}", ha="center", va="center", color="white", fontsize=10)
+                ax.text(i, bot[i] + v[i] / 2, f"{int(v[i])}件", ha="center", va="center", color="white", fontsize=10)
         bot += v
     for i in range(3):
-        ax.text(i, bot[i] + 3, f"計{int(bot[i])}", ha="center", fontsize=11, color=INK, fontweight="bold")
+        ax.text(i, bot[i] + 3, f"計{int(bot[i])}件", ha="center", fontsize=11, color=INK, fontweight="bold")
     ax.set_xticks(range(3)); ax.set_xticklabels(["10月", "11月", "12月(〜26日)"]); ax.legend(frameon=False, ncol=4, fontsize=10, loc="upper right")
-    ax.set_title("アポ数（個人日報）", fontsize=12, loc="left")
+    ax.set_title("アポ数（単位：件/月、個人日報）", fontsize=12, loc="left")
     # 表
     rows = [["", "アポ(10→12月)", "稼働(12月)", "アポ/日", "商談", "純契約", "取消"]]
     for w in ["柚木", "安達", "平井", "山川"]:
@@ -335,7 +340,7 @@ def build(out):
             if not np.isnan(v):
                 ax.text(i, v + 0.08, f"{v:.1f}", ha="center", fontsize=9, color=c)
     ax.set_xticks(range(5)); ax.set_xticklabels([m[5:] + "月" for m in ms5]); ax.legend(frameon=False, fontsize=10)
-    ax.set_title("アポ数 ÷ 稼働日（日報ベース）", fontsize=12, loc="left")
+    ax.set_title("アポ数 ÷ 稼働日（単位：件/日、日報ベース）", fontsize=12, loc="left")
     ax = fig.add_axes([0.55, 0.2, 0.40, 0.52]); axstyle(ax)
     c_n = [clo["柚木"][m]["n"] for m in MONTHS]; c_net = [clo["柚木"][m]["net"] for m in MONTHS]; c_can = [clo["柚木"][m]["can"] for m in MONTHS]
     xx = np.arange(3)
@@ -346,7 +351,7 @@ def build(out):
         for dx, v, col in ((-0.27, c_n[i], SUB), (0, c_net[i], NAVY), (0.27, c_can[i], RED)):
             ax.text(i + dx, v + 0.3, str(v), ha="center", fontsize=10, color=col)
     ax.set_xticks(xx); ax.set_xticklabels(["10月", "11月", "12月"]); ax.legend(frameon=False, fontsize=10)
-    ax.set_title("柚木さん（クローザー）", fontsize=12, loc="left")
+    ax.set_title("柚木さん（クローザー）単位：件/月", fontsize=12, loc="left")
     def per(w, m):
         return pm(perf, w, m, "アポ数") / days(perf, w, m) if days(perf, w, m) else 0
     a_per = [per("安達", m) for m in ("2026-09", "2026-10", "2026-11", "2026-12")]
@@ -369,36 +374,33 @@ def build(out):
     ap_cards = [c for c in cards if c["tag"] in ("クロ（アポ分）", "") and "稼働率（日数）" in c["t"]]
     keys = ["稼働率（日数）", "訪問量", "対話力", "アポ取得力", "商談化率", "有効商談力", "即決率", "成約率", "クーリングオフの少なさ"]
     avg = [np.mean([score(c, k) for c in ap_cards if score(c, k) is not None]) for k in keys]
-    ax = fig.add_axes([0.10, 0.17, 0.44, 0.58], polar=True)
-    ax.set_theta_offset(np.pi / 2); ax.set_theta_direction(-1)
     labs = [k.replace("（日数）", "").replace("クーリングオフの少なさ", "CO少なさ") for k in keys]
     ang = np.linspace(0, 2 * np.pi, len(keys), endpoint=False)
     angc = np.concatenate([ang, ang[:1]])
     pick = [("安達", "クロ（アポ分）", NAVY), ("平井", "", "#E07B39"), ("柚木", "クロ（アポ分）", TEAL)]
-    for nm, tag, col in pick:
+    for i, (nm, tag, col) in enumerate(pick):
+        ax = fig.add_axes([0.04 + i * 0.325, 0.31, 0.28, 0.40], polar=True)
+        ax.set_theta_offset(np.pi / 2); ax.set_theta_direction(-1)
         c = next(c for c in cards if c["name"] == nm and c["tag"] == tag)
         v = [score(c, k) or 0 for k in keys]
-        ax.plot(angc, v + v[:1], color=col, lw=2.4, marker="o", ms=5, label=nm)
-        ax.fill(angc, v + v[:1], color=col, alpha=0.10)
-    av = list(avg)
-    ax.plot(angc, av + av[:1], color=GOLD, lw=1.8, ls="--", label="全社平均")
-    ax.set_xticks(ang); ax.set_xticklabels(labs, fontsize=10.5)
-    ax.set_ylim(0, 5); ax.set_yticks([1, 2, 3, 4, 5]); ax.set_yticklabels(["1", "2", "3", "4", "5"], fontsize=8, color=SUB)
-    ax.set_rlabel_position(90)
-    ax.legend(frameon=False, ncol=4, fontsize=10.5, loc="upper center", bbox_to_anchor=(0.5, -0.13))
+        ax.plot(angc, v + v[:1], color=col, lw=2.6, marker="o", ms=5)
+        ax.fill(angc, v + v[:1], color=col, alpha=0.18)
+        av = list(avg)
+        ax.plot(angc, av + av[:1], color=GOLD, lw=1.6, ls="--")
+        ax.set_xticks(ang); ax.set_xticklabels(labs, fontsize=8.5)
+        ax.set_ylim(0, 5); ax.set_yticks([1, 2, 3, 4, 5]); ax.set_yticklabels(["1", "2", "3", "4", "5"], fontsize=7, color=SUB)
+        ax.set_rlabel_position(90)
+        fig.text(0.18 + i * 0.325, 0.765, nm, fontsize=15, fontweight="bold", color=col, ha="center")
+    fig.text(0.04, 0.255, "各チャートの数値は点数（5点満点）。黄色の破線＝全社の同じ役割の平均。", fontsize=10, color=SUB)
     cl = {c["name"]: c for c in cards if c["tag"].startswith("クロ") and "アポ分" not in c["tag"]}
-    y0 = 0.70
-    fig.text(0.68, 0.75, "クローザーとしての指標", fontsize=12, fontweight="bold", color=NAVY)
-    for nm in ("柚木", "安達"):
+    fig.text(0.04, 0.225, "クローザーとしての指標（括弧内は点数）", fontsize=11.5, fontweight="bold", color=NAVY)
+    for j, nm in enumerate(("柚木", "安達")):
         c = cl[nm]
-        fig.text(0.68, y0, f"{nm}（{c['n']}）", fontsize=11, fontweight="bold", color=INK); y0 -= 0.04
-        for k in ("成約率", "即決率", "クーリングオフの少なさ", "客単価", "有効商談量"):
-            v = c["t"].get(k, ["", ""])
-            fig.text(0.69, y0, f"{k}：{v[0]}（{v[1]}）", fontsize=10, color=SUB); y0 -= 0.032
-        y0 -= 0.015
-    fig.text(0.06, 0.85, "安達さん＝アポ取得力・対話力は5点（2.9件/日・対話率51%）。弱いのは訪問量・有効商談力・成約。", fontsize=11, color=INK)
-    fig.text(0.06, 0.815, "柚木さん＝即決力・有効商談力は強いが、クーリングオフ（取消）の少なさと報告が弱点。", fontsize=11, color=INK)
-    foot(fig, "黄色の破線は全社の同じ役割の平均。スコアは各指標の達成度を5点に換算したもの（スキル評価カードの定義に従う）")
+        txt = f"{nm}（{c['n']}）\n" + "\n".join(f"{k}：{c['t'].get(k, ['', ''])[0]}（{c['t'].get(k, ['', ''])[1]}点）" for k in ("成約率", "即決率", "クーリングオフの少なさ", "客単価"))
+        fig.text(0.04 + j * 0.46, 0.205, txt, fontsize=9, color=SUB, va="top", linespacing=1.5)
+    fig.text(0.04, 0.855, "安達さん＝アポ取得力・対話力は5点（2.9件/日・対話率51%）。弱いのは訪問量・有効商談力・成約。", fontsize=11, color=INK)
+    fig.text(0.04, 0.825, "柚木さん＝即決力・有効商談力は強いが、クーリングオフ（取消）の少なさと報告が弱点。", fontsize=11, color=INK)
+    foot(fig, "スコアは各指標の達成度を5点に換算したもの（スキル評価カードの定義に従う）")
     S.save(pdf, fig)
 
     # ---------- 6 他社比較（全代理店） ----------
@@ -483,7 +485,7 @@ def build(out):
         ax.plot([r * 100 for r in rates], [sh * r for r in rates], marker="o", color=c, lw=2.2, label=f"商談 月{sh}件")
     ax.axhline(3, color=RED, ls="--", lw=1.4); ax.text(5.3, 3.12, "1月の必達 3契約", color=RED, fontsize=10)
     ax.set_xlabel("クローザーとしての成約率（%）", fontsize=10, color=SUB); ax.set_ylabel("月の純契約（件）", fontsize=10, color=SUB)
-    ax.legend(frameon=False, fontsize=10, loc="upper left"); ax.set_title("商談数×成約率で見る月の純契約", fontsize=12, loc="left")
+    ax.legend(frameon=False, fontsize=10, loc="upper left"); ax.set_title("商談数×成約率で見る月の純契約（単位：件/月）", fontsize=12, loc="left")
     ax3 = fig.add_axes([0.58, 0.18, 0.38, 0.58]); ax3.axis("off")
     plan = [["", "商談数", "成約率", "純契約"], ["1月", "12〜15", "10→15%", "1〜2"], ["2月", "14〜16", "15→18%", "2〜3"], ["3月", "16", "18→20%", "3"], ["4月", "16〜18", "20→22%", "3〜4"]]
     t = ax3.table(cellText=plan[1:], colLabels=plan[0], loc="upper center", cellLoc="center")
@@ -515,7 +517,7 @@ def build(out):
     ax.axhline(8, color=RED, ls="--", lw=1.4); ax.text(3.45, 8.15, "現実的な上限 月8件", color=RED, fontsize=10, ha="right")
     ax.axhline(base_net, color=SUB, ls=":", lw=1.2); ax.text(-0.45, base_net + 0.12, f"現状 柚木 月{base_net:.1f}件", color=SUB, fontsize=9.5)
     ax.set_xticks(xp); ax.set_xticklabels(pm_names); ax.set_ylim(0, 11); ax.legend(frameon=False, fontsize=9.5, ncol=3, loc="upper left", bbox_to_anchor=(0, 0.86))
-    ax.set_title("純契約件数の計画（1人あたり。上限は1人月8件）", fontsize=12, loc="left")
+    ax.set_title("純契約の計画（単位：件/月、1人あたり上限は8件）", fontsize=12, loc="left")
     need_rate = tot_try["rate"]
     rows = [["", "2人計", "+2案", "必要商談*", "必要アポ**", "売上***"]]
     for nm, v, v2 in zip(pm_names, tot, tot2):
@@ -533,44 +535,55 @@ def build(out):
     fig.text(0.60, 0.27, S.wrap(f"ギャップ：柚木さんの5契約安定は、現状（商談月{shodan_try:.0f}件・純契約{yuzuki['net']/3:.1f}件）から、①クーリングオフ率39%→25%（約+0.8件）＋②商談を月25件へ（成約率20%）のどちらか／両方が必要。安達さんの5契約（2月）は商談25件＝12/13〜26の7件ペースの約2倍。柚木さん+2案（7契約）は商談35件、月8契約は商談{sh8:.0f}件。", 30, 10), fontsize=10.5, color=INK, va="top")
     S.save(pdf, fig)
 
-    # ---------- 11 2月 地域目標とTRY ----------
-    fig = page("2月の必達（地域別）とTRYの位置づけ", "地域目標は全社の目標と解釈（要確認）")
-    reg = [("関西", 1500), ("東海", 3000), ("関東", 2000)]
-    ax = fig.add_axes([0.06, 0.20, 0.44, 0.58]); axstyle(ax)
-    ax.bar([r[0] for r in reg], [r[1] for r in reg], color=[TEAL, GRAY, GRAY], width=0.55)
-    for i, (nm, v) in enumerate(reg):
-        ax.text(i, v + 60, f"{v:,}万円", ha="center", fontsize=11, color=INK)
-    t_feb = tot[1] * unit_try
-    t_feb2 = tot2[1] * unit_try
-    ax.bar([0], [t_feb], color=NAVY, width=0.55)
-    ax.text(0, t_feb / 2, f"TRY\n{t_feb:.0f}", ha="center", va="center", color="white", fontsize=10.5)
-    ax.plot([-0.27, 0.27], [t_feb2, t_feb2], color=RED, lw=2); ax.text(0.3, t_feb2, f"+2案 {t_feb2:.0f}", color=RED, fontsize=9.5, va="center")
-    ax.set_title("2月の必達（万円）と、TRYの計画売上（関西に計上した場合）", fontsize=11.5, loc="left")
+    # ---------- 11 関西目標とTRY ----------
+    fig = page("関西の目標とTRYの位置づけ（1〜4月）", "単位：万円（売上）・件（契約）・％")
+    plan1 = [v * unit_try for v in tot]; plan2 = [v * unit_try for v in tot2]
+    ax = fig.add_axes([0.06, 0.20, 0.50, 0.56]); axstyle(ax)
+    xm = np.arange(4)
+    ax.bar(xm - 0.2, KAN_T, 0.38, color=GRAY, label="関西全体の目標（万円）")
+    ax.bar(xm + 0.2, plan1, 0.38, color=NAVY, label="TRYの計画売上（万円）")
+    ax.plot(xm + 0.2, plan2, color=RED, marker="D", lw=0, label="柚木+2案の計画売上（万円）")
+    for i in range(4):
+        ax.text(i - 0.2, KAN_T[i] + 40, f"{KAN_T[i]:,}", ha="center", fontsize=9.5, color=SUB)
+        ax.text(i + 0.2, plan1[i] / 2, f"{plan1[i]:,.0f}", ha="center", va="center", fontsize=9.5, color="white")
+    ax.set_xticks(xm); ax.set_xticklabels(["1月", "2月", "3月", "4月"]); ax.legend(frameon=False, fontsize=9, loc="upper left")
+    ax.set_title("関西の月次目標とTRY計画（単位：万円）", fontsize=11.5, loc="left")
+    rows = [["月", "全社目標\n（万円）", "関西目標\n（万円）", "TRY計画\n（万円）", "TRY÷関西\n（％）", "関西の不足\n（万円）", "不足を契約\nに換算（件）"]]
+    for i, m_ in enumerate(["1月", "2月", "3月", "4月"]):
+        gap_ = KAN_T[i] - plan1[i]
+        rows.append([m_, f"{ALL_T[i]:,}", f"{KAN_T[i]:,}", f"{plan1[i]:,.0f}", f"{plan1[i]/KAN_T[i]*100:.0f}", f"{max(gap_, 0):,.0f}", f"{max(gap_, 0)/unit_try:.1f}"])
+    tb = fig.add_axes([0.58, 0.40, 0.40, 0.38]); tb.axis("off")
+    t = tb.table(cellText=rows[1:], colLabels=rows[0], loc="upper center", cellLoc="center")
+    t.auto_set_font_size(False); t.set_fontsize(9.5); t.scale(1, 2.3)
+    for (r_, c_), cell in t.get_celld().items():
+        cell.set_edgecolor(LINE)
+        if r_ == 0:
+            cell.set_facecolor(NAVY); cell.get_text().set_color("white")
+    k12 = kan_m["2026-12"]
     txts = [
-        f"・全社2月の必達合計 6,500万円。TRYの2月計画（柚木5＋安達5＝{tot[1]}件×{unit_try:.0f}万円）＝約{t_feb:.0f}万円＝全社比 {t_feb/6500*100:.0f}%。柚木+2案（{tot2[1]}件）は約{t_feb2:.0f}万円＝{t_feb2/6500*100:.0f}%",
-        f"・関西目標1,500万円に対しては {t_feb/1500*100:.0f}%（+2案は{t_feb2/1500*100:.0f}%）。TRY2人で関西目標をほぼ満たす設計",
-        f"・参考：12月の予算ベースでTRY（{try_bud12:.0f}万円）は全社（{all_bud['2026-12']:,.0f}万円）の {try_bud12/all_bud['2026-12']*100:.0f}%",
-        "・前提：『地域別目標は全社の目標』『TRYは関西中心』は今川さんの指示文からの解釈。違う場合は比率を組み替える",
-        "・関西稼働の福本豊樹・大島・瓜生の分は次ページ",
+        f"・TRYは1月・2月は関西目標をほぼ満たす計画（1月{plan1[0]/KAN_T[0]*100:.0f}％、2月{plan1[1]/KAN_T[1]*100:.0f}％）。3月以降は関西目標に届かず、不足は3月{max(KAN_T[2]-plan1[2],0):,.0f}万円（約{max(KAN_T[2]-plan1[2],0)/unit_try:.0f}件）、4月{max(KAN_T[3]-plan1[3],0):,.0f}万円（約{max(KAN_T[3]-plan1[3],0)/unit_try:.0f}件）",
+        f"・関西の12月実績（商談DB、西宮市など関西エリア）：商談{k12['n']}件、純契約{k12['net']}件、純売上{k12['amt']:,.0f}万円、クーリングオフ率{k12['co']*100:.0f}％",
+        "・不足分は福本豊樹・大島・瓜生由来の商談と、柚木+2案で埋める想定（次ページ以降）",
+        "・前提：TRYの売上はすべて関西に計上、関西目標は関西全体（TRY以外を含む）",
     ]
-    yy = 0.78
+    yy = 0.34
     for tx in txts:
-        w = S.wrap(tx, 34, 4)
-        fig.text(0.54, yy, w, fontsize=11.5, color=INK, va="top")
-        yy -= 0.045 * (w.count("\n") + 1) + 0.03
+        w = S.wrap(tx, 31, 6)
+        fig.text(0.58, yy, w, fontsize=9.5, color=INK, va="top")
+        yy -= 0.034 * (w.count("\n") + 1) + 0.012
     S.save(pdf, fig)
 
     # ---------- 12 関西稼働の3名 ----------
     fig = page("関西で稼働するメンバー：福本豊樹・大島・瓜生", "アポインターの実績（日報）")
     kan = ["福本豊樹", "大島", "瓜生"]
-    rows = [["名前", "所属", "期間", "稼働日", "アポ", "アポ/日", "訪問/日", "対面率", "商談化(商談DB)"]]
+    rows = [["名前", "所属", "期間", "稼働日\n（日）", "アポ\n（件）", "アポ/日\n（件/日）", "訪問/日\n（軒/日）", "対面率\n（％）", "商談化\n（商談件数/アポ件数）"]]
     for w in kan:
         mm = [m for m in ("2026-11", "2026-12") if days(perf, w, m)]
         dsum = sum(days(perf, w, m) for m in mm)
         a = sum(pm(perf, w, m, "アポ数") for m in mm); v = sum(pm(perf, w, m, "訪問数") for m in mm); tm = sum(pm(perf, w, m, "対面数") for m in mm)
         sh = len([r for r in deals if r.get("アポインター") == w and r.get("結果") in RES])
         ag = {"福本豊樹": "REVRA Group", "大島": "WANTT", "瓜生": "WANTT"}[w]
-        rows.append([w, ag, f"{mm[0][5:]}〜12月" if mm else "-", f"{dsum}日", f"{int(a)}件", f"{a/dsum:.1f}" if dsum else "-", f"{v/dsum:.0f}軒" if dsum else "-", f"{tm/v*100:.0f}%" if v else "-", f"{sh}件/{int(a)}アポ"])
+        rows.append([w, ag, f"{mm[0][5:]}〜12月" if mm else "-", f"{dsum}", f"{int(a)}", f"{a/dsum:.1f}" if dsum else "-", f"{v/dsum:.0f}" if dsum else "-", f"{tm/v*100:.0f}" if v else "-", f"{sh}件/{int(a)}件"])
     tb = fig.add_axes([0.05, 0.50, 0.90, 0.30]); tb.axis("off")
     t = tb.table(cellText=rows[1:], colLabels=rows[0], loc="upper center", cellLoc="center")
     t.auto_set_font_size(False); t.set_fontsize(10.5); t.scale(1, 2.2)
@@ -582,7 +595,7 @@ def build(out):
     all_per_day = sum(a for _, a in allrows) / len(allrows) if allrows else 0
     bullets(fig, 0.05, 0.42, [
         f"・全社のアポ/稼働日（12月・アポのあった日）は平均 {all_per_day:.1f}件。3名は 1.2〜1.8件/日で平均に近い",
-        "・福本豊樹さん：11〜12月の2か月で52アポ（稼働33日）。ただし商談化はまだ1件（失注）。アポの質（商談の取り方）の確認が先",
+        f"・福本豊樹さん（関西）：商談DBのアポ側に{len([r for r in deals if r.get('アポインター') == '福本豊樹' and r.get('結果') in RES])}件（商談報告の『西の福本アポ』を福本豊樹に統一）。結果の内訳は次の通り：" + "、".join(f"{k}{v}" for k, v in Counter([r.get('結果') for r in deals if r.get('アポインター') == '福本豊樹' and r.get('結果') in RES]).items()),
         "・大島さん・瓜生さん：12月から稼働（5日ずつ）。観測数が少なく、判断は1月のデータが出てから",
         "・大島さんはクローザー早期デビュー（1月からトーク習得）。商談に同席する回数を週1回以上確保する",
     ], size=11.5, gap=0.06)
@@ -590,11 +603,11 @@ def build(out):
 
     # ---------- 13 教育計画 ----------
     fig = page("教育・指導方針：いつ・誰が・何を・どの数字に効くか", "1月〜4月のスケジュール")
-    ax = fig.add_axes([0.20, 0.12, 0.76, 0.64]); ax.set_xlim(0, 16); ax.set_ylim(0, 6); ax.invert_yaxis()
+    ax = fig.add_axes([0.20, 0.10, 0.76, 0.66]); ax.set_xlim(0, 16); ax.set_ylim(0, 7); ax.invert_yaxis()
     for s in ax.spines.values():
         s.set_visible(False)
-    ax.set_yticks([0.5, 1.5, 2.5, 3.5, 4.5, 5.5])
-    ax.set_yticklabels(["安達（成約）", "平井（アポ教育）", "WANTT新人（アポ）", "大島（クローザー）", "柚木（教育・クロ）", "TRY全体（契約）"], fontsize=11)
+    ax.set_yticks([0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5])
+    ax.set_yticklabels(["安達（成約）", "平井（アポ教育）", "WANTT新人（アポ）", "大島（クローザー）", "柚木（教育・クロ）", "数字管理（辻×今川）", "TRY全体（契約、件）"], fontsize=11)
     ax.set_xticks([2, 6, 10, 14]); ax.set_xticklabels(["1月", "2月", "3月", "4月"], fontsize=11); ax.xaxis.tick_top()
     ax.tick_params(length=0)
     for x0 in (0, 4, 8, 12, 16):
@@ -607,9 +620,10 @@ def build(out):
         (3, 0.5, 8, 16, "#B8860B", "3月〜：クローザー商談 月5件→"),
         (4, 0.5, 0, 6, GRAY, "1月：自分の契約優先（2件）"),
         (4, 0.5, 6, 16, TEAL, "2月〜：安達・大島の商談に同席して教育（週2回）"),
-        (5, 0.5, 0, 4, RED, "計8"),
-        (5, 0.5, 4, 8, RED, "計10"),
-        (5, 0.5, 8, 16, RED, "計11"),
+        (5, 0.5, 0, 16, "#6B4EA2", "1月〜：TRYGROUPの辻さんと今川が連携し、数字管理を都度すり合わせる"),
+        (6, 0.5, 0, 4, RED, f"計{tot[0]}件"),
+        (6, 0.5, 4, 8, RED, f"計{tot[1]}件"),
+        (6, 0.5, 8, 16, RED, f"計{tot[2]}件"),
     ]
     for row, h, a, b, c, txt in bars:
         ax.add_patch(plt.Rectangle((a, row + 0.1), b - a, 0.8, color=c, alpha=0.9))
@@ -619,31 +633,27 @@ def build(out):
     S.save(pdf, fig)
 
     # ---------- 14 来期予算設計 ----------
-    fig = page("来期の予算設計：全社の何％か", "1人あたり件数×2人×客単価で組む")
-    ms6 = ["2026-12", "1月", "2月", "3月", "4月"]
-    try_plan = [try_bud12] + [v * unit_try for v in tot]
-    all_plan = [all_bud["2026-12"], None, 6500, None, None]
-    ax = fig.add_axes([0.06, 0.18, 0.50, 0.58]); axstyle(ax)
+    fig = page("来期の予算設計：全社の何％か", "単位：万円（売上）・件（契約）・％")
+    try_plan = [try_bud12] + plan1
+    ax = fig.add_axes([0.06, 0.18, 0.46, 0.58]); axstyle(ax)
     ax.bar(range(5), try_plan, color=[GRAY] + [NAVY] * 4, width=0.55)
     for i, v in enumerate(try_plan):
-        ax.text(i, v + 15, f"{v:.0f}", ha="center", fontsize=11, color=INK, fontweight="bold")
+        ax.text(i, v + 20, f"{v:,.0f}", ha="center", fontsize=10.5, color=INK, fontweight="bold")
     ax.set_xticks(range(5)); ax.set_xticklabels(["12月\n(現行予算)", "1月", "2月", "3月", "4月"])
-    ax.set_title("TRYの売上予算案（万円）", fontsize=12, loc="left")
-    rows = [["月", "契約", "売上(万円)", "全社比"]]
-    rows.append(["12月(現行)", "-", f"{try_bud12:.0f}", f"{try_bud12/all_bud['2026-12']*100:.1f}%"])
-    rows.append(["1月", f"{tot[0]}", f"{try_plan[1]:.0f}", "全社目標待ち"])
-    rows.append(["2月", f"{tot[1]}", f"{try_plan[2]:.0f}", f"{try_plan[2]/6500*100:.1f}%（2月6,500）"])
-    rows.append(["3月", f"{tot[2]}", f"{try_plan[3]:.0f}", "全社目標待ち"])
-    rows.append(["4月", f"{tot[3]}", f"{try_plan[4]:.0f}", "全社目標待ち"])
-    rows.append(["2月 +2案", f"{tot2[1]}", f"{tot2[1]*unit_try:.0f}", f"{tot2[1]*unit_try/6500*100:.1f}%（2月6,500）"])
-    tb = fig.add_axes([0.60, 0.40, 0.37, 0.38]); tb.axis("off")
+    ax.set_title("TRYの売上予算案（単位：万円）", fontsize=12, loc="left")
+    rows = [["月", "契約\n（件）", "TRY売上\n（万円）", "全社目標\n（万円）", "TRY÷全社\n（％）"]]
+    rows.append(["12月(現行)", "-", f"{try_bud12:,.0f}", f"{all_bud['2026-12']:,.0f}", f"{try_bud12/all_bud['2026-12']*100:.1f}"])
+    for i, m_ in enumerate(["1月", "2月", "3月", "4月"]):
+        rows.append([m_, f"{tot[i]}", f"{plan1[i]:,.0f}", f"{ALL_T[i]:,}", f"{plan1[i]/ALL_T[i]*100:.1f}"])
+    rows.append(["2月 +2案", f"{tot2[1]}", f"{plan2[1]:,.0f}", f"{ALL_T[1]:,}", f"{plan2[1]/ALL_T[1]*100:.1f}"])
+    tb = fig.add_axes([0.55, 0.38, 0.43, 0.40]); tb.axis("off")
     t = tb.table(cellText=rows[1:], colLabels=rows[0], loc="upper center", cellLoc="center")
-    t.auto_set_font_size(False); t.set_fontsize(10); t.scale(1, 2.0)
+    t.auto_set_font_size(False); t.set_fontsize(10); t.scale(1, 2.1)
     for (r_, c_), cell in t.get_celld().items():
         cell.set_edgecolor(LINE)
         if r_ == 0:
             cell.set_facecolor(NAVY); cell.get_text().set_color("white")
-    fig.text(0.60, 0.30, S.wrap(f"12月の予算（TRY {try_bud12:.0f}万円。うち山川さん78万円は離脱で未使用）は、実績ペース（月{base_net:.1f}件×{unit_try:.0f}万円＝約{base_net*unit_try:.0f}万円）と近い水準。2月以降は件数×客単価で組み直し、全社の月次目標が確定したら比率を埋める。", 30, 6), fontsize=10.5, color=INK, va="top")
+    fig.text(0.55, 0.30, S.wrap(f"全社の月次目標：1月4,000万円→2月6,500万円→3月8,000万円→4月1億円。TRYの計画は件数×客単価{unit_try:.0f}万円で、全社比は1月{plan1[0]/ALL_T[0]*100:.0f}％→2月{plan1[1]/ALL_T[1]*100:.0f}％→3月{plan1[2]/ALL_T[2]*100:.0f}％→4月{plan1[3]/ALL_T[3]*100:.0f}％。全社目標が伸びる3〜4月はTRYの比率が下がるため、追加の商談源（大島・瓜生・福本豊樹）が必要。", 32, 7), fontsize=10.5, color=INK, va="top")
     S.save(pdf, fig)
 
     # ---------- 15 裏付け施策 ----------
@@ -653,12 +663,13 @@ def build(out):
         ("② 年始最初のクローザーMT", "年末年始でトークがなまるため、最初の週のMTに時間を割く。年末までの課題の復習・対策・ポイント確認（取消の出た案件、失注・保留の理由）"),
         ("③ ホームページ整備（裏側）", "1月から施工実績やトピックスを更新する流れを構築。商談時・契約後の安心材料（クーリングオフ・審査落ちの低下、商談の質）につなげる"),
         ("④ 柚木さん+2案の前提", "アポは大島さん・瓜生さんの分も柚木さんが中心に消化。成約率25%（クーリングオフ対策後の純契約ベース）を置く"),
+        ("⑤ 数字管理の連携（1月〜）", "TRYGROUPの辻さんと今川が連携し、数字管理を都度すり合わせる（契約・取消・商談数・アポ数の確認と、計画とのずれの修正）"),
     ]
     for i, (h, b) in enumerate(meas):
-        yy = 0.80 - i * 0.19
-        S.card(fig, 0.05, yy - 0.15, 0.90, 0.17, color=BG)
-        fig.text(0.07, yy - 0.07, h, fontsize=13.5, fontweight="bold", color=NAVY, va="center")
-        fig.text(0.36, yy - 0.07, S.wrap(b, 44, 3), fontsize=11.5, color=INK, va="center")
+        yy = 0.80 - i * 0.155
+        S.card(fig, 0.05, yy - 0.12, 0.90, 0.14, color=BG)
+        fig.text(0.07, yy - 0.055, h, fontsize=13.5, fontweight="bold", color=NAVY, va="center")
+        fig.text(0.36, yy - 0.055, S.wrap(b, 44, 3), fontsize=11.5, color=INK, va="center")
     S.save(pdf, fig)
 
     # ---------- 16 2月1,500万円の計算式 ----------
