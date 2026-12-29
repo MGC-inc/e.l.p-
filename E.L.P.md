@@ -52,6 +52,7 @@
 | LINE報告とNotionの食い違いの自動点検（毎晩22時の処理の最後に自動実行。例外は tools/shuuji/audit_ignore.txt） | [scripts/report_audit.py](./scripts/report_audit.py)（実績DBの結果列の同期は [scripts/perf_from_deals.py](./scripts/perf_from_deals.py) `--overwrite`。呼び出しは [scripts/report_digest.py](./scripts/report_digest.py) の post_apply） |
 | 誰が何時台にアポを取っているか（個人×時間帯のヒートマップ） | [scripts/apo_hour_heatmap.py](./scripts/apo_hour_heatmap.py) |
 | 再訪予定・ハウクリだけ後日になった案件の日付の後追い（商談DBの「再訪予定日」「ハウクリ実施日」「後追い履歴」） | [scripts/revisit_backfill.py](./scripts/revisit_backfill.py) ＋ deal_reflect.py の revisit_props |
+| 全代理店の比較表（クローザー側・アポインター側、ピタサチは催事アポ除外。`--write` で `商談分析/代理店比較/` に保存） | [scripts/agency_compare.py](./scripts/agency_compare.py) |
 | TRYGROUP予実管理資料（過去実績・スキル・シミュレーション・1〜4月プラン・予算の全社比。打合せ用PDF） | [tools/shuuji/build_try_deck.py](./tools/shuuji/build_try_deck.py) |
 | 上記TRY資料の編集できるPPTX版（グラフ・表・文字がPowerPointで編集可能） | [tools/shuuji/build_try_pptx.py](./tools/shuuji/build_try_pptx.py) |
 | 契約・工事まわりの食い違い点検（商談DB×施工案件一覧。毎晩の処理に組み込み済み。前回と変わったときだけ今川さんへ） | [scripts/construction_audit.py](./scripts/construction_audit.py) |
