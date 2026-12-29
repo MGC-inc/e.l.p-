@@ -369,16 +369,23 @@ def build(out):
     ap_cards = [c for c in cards if c["tag"] in ("クロ（アポ分）", "") and "稼働率（日数）" in c["t"]]
     keys = ["稼働率（日数）", "訪問量", "対話力", "アポ取得力", "商談化率", "有効商談力", "即決率", "成約率", "クーリングオフの少なさ"]
     avg = [np.mean([score(c, k) for c in ap_cards if score(c, k) is not None]) for k in keys]
-    ax = fig.add_axes([0.06, 0.17, 0.58, 0.58]); axstyle(ax)
-    xk = np.arange(len(keys))
-    pick = [("安達", "クロ（アポ分）", NAVY), ("平井", "", BLUE), ("柚木", "クロ（アポ分）", TEAL)]
-    for j, (nm, tag, col) in enumerate(pick):
+    ax = fig.add_axes([0.10, 0.17, 0.44, 0.58], polar=True)
+    ax.set_theta_offset(np.pi / 2); ax.set_theta_direction(-1)
+    labs = [k.replace("（日数）", "").replace("クーリングオフの少なさ", "CO少なさ") for k in keys]
+    ang = np.linspace(0, 2 * np.pi, len(keys), endpoint=False)
+    angc = np.concatenate([ang, ang[:1]])
+    pick = [("安達", "クロ（アポ分）", NAVY), ("平井", "", "#E07B39"), ("柚木", "クロ（アポ分）", TEAL)]
+    for nm, tag, col in pick:
         c = next(c for c in cards if c["name"] == nm and c["tag"] == tag)
-        ax.bar(xk + (j - 1) * 0.26, [score(c, k) or 0 for k in keys], 0.25, color=col, label=nm)
-    ax.plot(xk, avg, color=GOLD, marker="D", lw=0, ms=7, label="全社平均")
-    ax.set_xticks(xk); ax.set_xticklabels([k.replace("（日数）", "").replace("クーリングオフの少なさ", "CO少なさ") for k in keys], fontsize=9, rotation=15)
-    ax.set_ylim(0, 5.3); ax.legend(frameon=False, ncol=4, fontsize=10, loc="upper right")
-    ax.set_title("アポ・商談の9指標", fontsize=12, loc="left")
+        v = [score(c, k) or 0 for k in keys]
+        ax.plot(angc, v + v[:1], color=col, lw=2.4, marker="o", ms=5, label=nm)
+        ax.fill(angc, v + v[:1], color=col, alpha=0.10)
+    av = list(avg)
+    ax.plot(angc, av + av[:1], color=GOLD, lw=1.8, ls="--", label="全社平均")
+    ax.set_xticks(ang); ax.set_xticklabels(labs, fontsize=10.5)
+    ax.set_ylim(0, 5); ax.set_yticks([1, 2, 3, 4, 5]); ax.set_yticklabels(["1", "2", "3", "4", "5"], fontsize=8, color=SUB)
+    ax.set_rlabel_position(90)
+    ax.legend(frameon=False, ncol=4, fontsize=10.5, loc="upper center", bbox_to_anchor=(0.5, -0.13))
     cl = {c["name"]: c for c in cards if c["tag"].startswith("クロ") and "アポ分" not in c["tag"]}
     y0 = 0.70
     fig.text(0.68, 0.75, "クローザーとしての指標", fontsize=12, fontweight="bold", color=NAVY)
@@ -391,7 +398,7 @@ def build(out):
         y0 -= 0.015
     fig.text(0.06, 0.85, "安達さん＝アポ取得力・対話力は5点（2.9件/日・対話率51%）。弱いのは訪問量・有効商談力・成約。", fontsize=11, color=INK)
     fig.text(0.06, 0.815, "柚木さん＝即決力・有効商談力は強いが、クーリングオフ（取消）の少なさと報告が弱点。", fontsize=11, color=INK)
-    foot(fig, "◇は全社の同じ役割の平均。スコアは各指標の達成度を5点に換算したもの（スキル評価カードの定義に従う）")
+    foot(fig, "黄色の破線は全社の同じ役割の平均。スコアは各指標の達成度を5点に換算したもの（スキル評価カードの定義に従う）")
     S.save(pdf, fig)
 
     # ---------- 6 他社比較（全代理店） ----------

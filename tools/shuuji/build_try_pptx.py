@@ -228,7 +228,23 @@ def main(out):
         c = next(c for c in cards if c["name"] == nm and c["tag"] == tag)
         ser.append((nm, [sc(c, k) or 0 for k in keys]))
     ser.append(("全社平均", avg))
-    chart(sl, 0.4, 1.2, 8.2, 5.2, [k.replace("（日数）", "").replace("クーリングオフの少なさ", "CO少なさ") for k in keys], ser, colors=[NAVY, BLUE, TEAL, GOLD], fmt="0.0", size=9, title="アポ・商談の9指標")
+    cd = CategoryChartData()
+    cd.categories = [k.replace("（日数）", "").replace("クーリングオフの少なさ", "CO少なさ") for k in keys]
+    for nm, vals in ser:
+        cd.add_series(nm, vals)
+    gf = sl.shapes.add_chart(XL_CHART_TYPE.RADAR_MARKERS, Inches(0.4), Inches(1.15), Inches(8.2), Inches(5.3), cd)
+    ch = gf.chart
+    ch.font.size = Pt(11); ch.font.name = FONT
+    ch.has_legend = True; ch.legend.position = XL_LEGEND_POSITION.BOTTOM; ch.legend.include_in_layout = False
+    ch.value_axis.maximum_scale = 5; ch.value_axis.minimum_scale = 0; ch.value_axis.major_unit = 1
+    ch.value_axis.tick_labels.font.size = Pt(9)
+    for k, s_ in enumerate(ch.plots[0].series):
+        col = [NAVY, "E07B39", TEAL, GOLD][k]
+        s_.format.line.color.rgb = C(col); s_.format.line.width = Pt(2.5 if k < 3 else 1.75)
+        s_.marker.format.fill.solid(); s_.marker.format.fill.fore_color.rgb = C(col); s_.marker.format.line.color.rgb = C(col)
+        if k == 3:
+            from pptx.enum.dml import MSO_LINE
+            s_.format.line.dash_style = MSO_LINE.DASH
     cl = {c["name"]: c for c in cards if c["tag"].startswith("クロ") and "アポ分" not in c["tag"]}
     lines = ["クローザーとしての指標"]
     for nm in ("柚木", "安達"):
