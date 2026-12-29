@@ -164,6 +164,97 @@ def build(out):
     ], size=11.5, gap=0.045, color=SUB)
     S.save(pdf, fig)
 
+    allc = [tot_all['rate'] * 100, tot_all['co'] * 100, tot_all['n'] / sum(apo_all.values()) * 100, unit_all]
+    tryc = [tot_try['rate'] * 100, tot_try['co'] * 100, tot_try['n'] / sum(apo_try.values()) * 100, unit_try]
+
+    # ---------- 他社比較の集計 ----------
+    agmap = {}
+    for r in sorted(budget, key=lambda r: r.get("年月（YYYY-MM）") or ""):
+        if r.get("代理店") and r.get("メンバー"):
+            agmap[r["メンバー"]] = r["代理店"]
+    agmap.update({"鈴木": "ピタサチ", "下川": "wanny", "岩本": "TRYGROUP", "中井": "TRYGROUP", "松田": "TRYGROUP"})
+    ALIAS_AG = {"NoMax株式会社": "NoMax", "株式会社meilo": "meilo", "株式会社未来VISION": "未来VISION", "チーム虎春": "虎春"}
+    def agn(w):
+        a = agmap.get(w)
+        return ALIAS_AG.get(a, a) if a else None
+    cl_rows = [r for r in deals if mon(r) in MONTHS and r.get("結果") in RES and agn(r.get("クローザー"))]
+    AG = {}
+    for a in sorted({agn(r["クローザー"]) for r in cl_rows}):
+        rows_ = [r for r in cl_rows if agn(r["クローザー"]) == a]
+        f_ = fun(rows_)
+        ncl = len({r["クローザー"] for r in rows_})
+        AG[a] = dict(f=f_, ncl=ncl)
+    for a in AG:
+        ap_ = [r for r in perf if (r.get("実績日") or "")[:7] in MONTHS and agn(r.get("メンバー")) == a and (r.get("アポ数") or 0) > 0]
+        AG[a]["apo"] = sum(r.get("アポ数") or 0 for r in ap_)
+        AG[a]["apo_days"] = len(ap_)
+        AG[a]["apo_deal"] = len([r for r in deals if mon(r) in MONTHS and r.get("結果") in RES and agn(r.get("アポインター")) == a])
+    def metrics(a):
+        d = AG[a]; f_ = d["f"]
+        return {
+            "成約率": f_["rate"] * 100 if f_["n"] >= 10 else None,
+            "クーリングオフ率": f_["co"] * 100 if f_["gross"] >= 5 else None,
+            "客単価": (f_["amt"] / f_["net"]) if f_["net"] >= 3 else None,
+            "アポ/稼働日": d["apo"] / d["apo_days"] if d["apo_days"] >= 20 else None,
+            "商談化率": (d["apo_deal"] / d["apo"] * 100) if d["apo"] >= 50 and d["apo_deal"] / d["apo"] <= 0.5 else None,
+            "クローザー1人の月純契約": f_["net"] / 3 / d["ncl"] if f_["n"] >= 10 and d["ncl"] else None,
+        }
+    MET = {a: metrics(a) for a in AG}
+
+    # ---------- 2 伝えたいこと（結論と改善点） ----------
+    sim_co = gross_m_ = tot_try["gross"] / 3
+    gain_co = gross_m_ * (0.39 - 0.25)
+    gain_ad = 0
+    fig = page("伝えたいこと：TRYの課題は『取消』と『商談の数』", "改善点・効果・施策（優先順）")
+    hdr = ["優先", "改善点", "今の数字（10〜12月）", "目標", "効果（純契約/月）", "施策"]
+    best_co = min((MET[a]["クーリングオフ率"], a) for a in MET if MET[a]["クーリングオフ率"] is not None)
+    rows = [
+        ["①", "クーリングオフ（取消）を減らす", f"取消 {tot_try['can']}/{tot_try['gross']}件＝{tot_try['co']*100:.0f}%（最良の他社 {best_co[1]} {best_co[0]:.0f}%）", "25%", f"+{gross_m_*(tot_try['co']-0.25):.1f}件", "契約書の説明・契約後フォロー・年始クローザーMTで対策を型化"],
+        ["②", "安達さんの商談数と成約", f"クローザー {adachi['n']}商談・契約{adachi['net']}件（12/13〜26）", "商談25件/月・成約20%", "+5.0件", "柚木さん同席・ロープレ。商談数をまず確保"],
+        ["③", "アポ→商談の取りこぼし", f"商談化率 {tryc[2]:.0f}%（全社 {allc[2]:.0f}%）", "20%", f"+{apo_avg*(0.20-tryc[2]/100)*tot_try['rate']:.1f}件", "アポ時の確認（決裁者の同席・年代）、アポの質の振り返り"],
+        ["④", "アポの量（供給）", f"アポ {int(apo_try['2026-10'])}→{int(apo_try['2026-11'])}→{int(apo_try['2026-12'])}件/月（山川離脱・安達さんクローザー化）", "月120件に戻す", f"+{(120-apo_try['2026-12'])*(tryc[2]/100)*tot_try['rate']:.1f}件", "平井さん→WANTT新人のアポ教育、大島・瓜生のアポ消化"],
+        ["⑤", "報告の抜け", "柚木さん 報告漏れの少なさ 44%（カード）", "90%以上", "数字の正確化", "商談報告・日報をその日のうちに"],
+    ]
+    wrapw = [4, 14, 24, 10, 9, 26]
+    rows = [[S.wrap(c, wrapw[j], 4) for j, c in enumerate(r_)] for r_ in rows]
+    tb = fig.add_axes([0.03, 0.12, 0.94, 0.70]); tb.axis("off")
+    t = tb.table(cellText=rows, colLabels=hdr, loc="upper center", cellLoc="left", colWidths=[0.05, 0.16, 0.27, 0.12, 0.11, 0.29])
+    t.auto_set_font_size(False); t.set_fontsize(9.5); t.scale(1, 4.3)
+    for (r_, c_), cell in t.get_celld().items():
+        cell.set_edgecolor(LINE)
+        cell.get_text().set_wrap(True)
+        if r_ == 0:
+            cell.set_facecolor(NAVY); cell.get_text().set_color("white")
+        elif r_ == 1:
+            cell.set_facecolor("#FFF4CC")
+    fig.text(0.04, 0.09, "※効果は『その1点だけ達成した場合』の月あたり純契約の増分（直近3か月の成約率・単価で試算）。複数を同時にやっても単純合算にはならない", fontsize=9.5, color=SUB)
+    S.save(pdf, fig)
+
+    # ---------- 3 傾向と課題 ----------
+    fig = page("傾向から見える課題", "月ごとの動き → 何が課題か")
+    mm = MONTHS
+    panels = [
+        ("アポ数（TRY4名の日報）", [apo_try[m] for m in mm], "{:.0f}", NAVY,
+         f"アポ {int(apo_try[mm[0]])}→{int(apo_try[mm[2]])}件と減少 → 商談の元が減っている（山川さん離脱・安達さんのクローザー化）"),
+        ("商談数（TRYクローザー）", [trym[m]["n"] for m in mm], "{:.0f}", BLUE,
+         f"商談は{trym[mm[0]]['n']}→{trym[mm[1]]['n']}→{trym[mm[2]]['n']}件。アポが減っても商談は保てたが、柚木さん1人に集中"),
+        ("クーリングオフ率（取消÷契約）%", [trym[m]["co"] * 100 for m in mm], "{:.0f}%", RED,
+         f"取消率 {trym[mm[0]]['co']*100:.0f}→{trym[mm[1]]['co']*100:.0f}→{trym[mm[2]]['co']*100:.0f}%と月で大きく振れる。安定して下げる仕組み（契約後フォロー）が無い"),
+        ("純契約件数", [trym[m]["net"] for m in mm], "{:.0f}", GREEN,
+         f"純契約 {trym[mm[0]]['net']}→{trym[mm[1]]['net']}→{trym[mm[2]]['net']}件と増加。ただし11月は商談{trym[mm[1]]['n']}件でも取消{trym[mm[1]]['can']}件で純契約{trym[mm[1]]['net']}件。取消を減らせば商談数以上に純契約が伸びる"),
+    ]
+    for i, (ttl, vals, fmt, col, msg) in enumerate(panels):
+        x0 = 0.05 + (i % 2) * 0.48
+        y0 = 0.50 if i < 2 else 0.10
+        ax = fig.add_axes([x0, y0 + 0.07, 0.40, 0.22]); axstyle(ax)
+        ax.bar(range(3), vals, color=col, width=0.5)
+        for j, v in enumerate(vals):
+            ax.text(j, v + max(vals) * 0.03, fmt.format(v), ha="center", fontsize=10.5, color=INK, fontweight="bold")
+        ax.set_xticks(range(3)); ax.set_xticklabels(["10月", "11月", "12月"]); ax.set_ylim(0, max(vals) * 1.25 if max(vals) else 1)
+        ax.set_title(ttl, fontsize=11, loc="left")
+        fig.text(x0, y0 + 0.02, S.wrap("→ " + msg, 42, 3), fontsize=10.5, color=RED, va="top", fontweight="bold")
+    S.save(pdf, fig)
+
     # ---------- 2 TRYの推移と全社比 ----------
     fig = page("過去の営業成績：TRYGROUPと全社の推移", "契約・売上とTRYのシェア")
     ax = fig.add_axes([0.06, 0.18, 0.40, 0.58]); axstyle(ax)
@@ -300,42 +391,49 @@ def build(out):
     foot(fig, "◇は全社の同じ役割の平均。スコアは各指標の達成度を5点に換算したもの（スキル評価カードの定義に従う）")
     S.save(pdf, fig)
 
-    # ---------- 6 全社比較 ----------
-    fig = page("全社比較：TRYの強みと弱み", "直近3か月（10〜12月）")
-    labels = ["成約率（純契約÷商談）", "クーリングオフ率（取消÷契約）", "商談化率（アポ→商談）", "客単価（万円）"]
-    allc = [tot_all["rate"] * 100, tot_all["co"] * 100, tot_all["n"] / sum(apo_all.values()) * 100, unit_all]
-    tryc = [tot_try["rate"] * 100, tot_try["co"] * 100, tot_try["n"] / sum(apo_try.values()) * 100, unit_try]
-    fig_axes = [fig.add_axes([0.05 + i * 0.24, 0.30, 0.20, 0.42]) for i in range(4)]
-    for i, ax in enumerate(fig_axes):
-        axstyle(ax)
-        ax.bar([0, 1], [allc[i], tryc[i]], color=[GRAY, NAVY], width=0.6)
-        for xi, v in enumerate((allc[i], tryc[i])):
-            ax.text(xi, v * 1.02, f"{v:.0f}" + ("%" if i < 3 else ""), ha="center", fontsize=12, color=INK, fontweight="bold")
-        ax.set_xticks([0, 1]); ax.set_xticklabels(["全社", "TRY"]); ax.set_title(labels[i], fontsize=10.5, loc="left")
-        ax.set_ylim(0, max(allc[i], tryc[i]) * 1.25)
-    bullets(fig, 0.05, 0.22, [
-        f"・成約率：TRY {tryc[0]:.0f}% vs 全社 {allc[0]:.0f}%。全社並み。柚木さん単独は{yuzuki['rate']*100:.0f}%、安達さんがクローザーに入る12月以降は希釈される",
-        f"・クーリングオフ率：TRY {tryc[1]:.0f}% vs 全社 {allc[1]:.0f}%。全社より高く、最大の改善余地",
-        f"・商談化率：TRY {tryc[2]:.0f}% vs 全社 {allc[2]:.0f}%（アポ数は実績DB日報、商談は商談DB。アポ→商談の取りこぼしと日報ズレを含む）",
-    ], size=11.5, gap=0.045)
+    # ---------- 6 他社比較（全代理店） ----------
+    fig = page("他社比較：どの会社がどれくらいか", "代理店別・直近3か月（10〜12月）")
+    mdefs = [("成約率", "%", True, "契約÷商談（高いほど良い）"), ("クーリングオフ率", "%", False, "取消÷契約（低いほど良い）"),
+             ("客単価", "万円", True, "純契約の平均（高いほど良い）"), ("クローザー1人の月純契約", "件", True, "1人あたり（高いほど良い）"),
+             ("アポ/稼働日", "件", True, "日報アポ÷アポのあった日"), ("商談化率", "%", True, "アポ→商談（高いほど良い）")]
+    readout = []
+    for i, (key, unit_, hi, desc) in enumerate(mdefs):
+        ax = fig.add_axes([0.075 + (i % 3) * 0.31, 0.52 if i < 3 else 0.10, 0.19, 0.24]); axstyle(ax)
+        items = [(a, MET[a][key]) for a in MET if MET[a][key] is not None]
+        items.sort(key=lambda x: x[1], reverse=hi)
+        names_ = [a for a, _ in items][::-1]; vals_ = [v for _, v in items][::-1]
+        ax.barh(range(len(items)), vals_, color=[NAVY if a == "TRYGROUP" else GRAY for a in names_], height=0.65)
+        for j, v in enumerate(vals_):
+            ax.text(v + max(vals_) * 0.02, j, f"{v:.0f}{unit_}" if key != "クローザー1人の月純契約" and key != "アポ/稼働日" else f"{v:.1f}{unit_}", va="center", fontsize=8.5, color=INK)
+        ax.set_yticks(range(len(items))); ax.set_yticklabels([a.replace("TRYGROUP", "TRY") for a in names_], fontsize=8.5)
+        ax.set_xlim(0, max(vals_) * 1.3); ax.tick_params(axis="x", labelsize=8)
+        ax.set_title(f"{key}\n{desc}", fontsize=9.5, loc="left")
+        tr = [k for k, (a, _) in enumerate(items) if a == "TRYGROUP"]
+        if tr:
+            readout.append((key, tr[0] + 1, len(items), items[0], dict(items)["TRYGROUP"], hi))
+    fig.text(0.04, 0.855, "紺＝TRYGROUP。商談DBに記録のある代理店を同じ方法で集計（商談10件以上／契約5件以上／アポ50件以上でサンプルが少ない会社は除外。NoMax・VIZZなどは件数不足）", fontsize=10, color=SUB)
     S.save(pdf, fig)
 
-    # ---------- 7 改善点と見解 ----------
-    fig = page("改善点と見解（事実ベース）", "どこを直すと何が動くか")
-    cards_txt = [
-        ("① クーリングオフ", f"取消{tot_try['can']}/{tot_try['gross']}件（{tot_try['co']*100:.0f}%）。契約を取っても4割弱が消える。柚木さんカードのCO少なさ2.5（アポ分は1.5）。契約書の説明・契約後フォローが論点"),
-        ("② 安達さんの成約", f"クローザー{adachi['n']}商談・0契約（保留4・失注3）。カードの即決率0%・成約率0%。トークの型（柚木さん同席・ロープレ）と商談数の確保が必要"),
-        ("③ 自アポの商談化率", "安達16%・平井11%・柚木14%。アポが商談になる率が低く、日報アポと商談が噛み合っていない可能性。アポ時の確認（年代・決裁者の同席）で上げる余地"),
-        ("④ アポの供給", f"TRYのアポ数は10月{int(apo_try['2026-10'])}→11月{int(apo_try['2026-11'])}→12月{int(apo_try['2026-12'])}（26日時点）。山川さん離脱と安達さんのクローザー移行で減少。平井さん＋WANTT新人の育成で補う"),
-        ("⑤ 報告の抜け", "柚木さんの報告漏れの少なさ44%（カード）。報告がないと商談・契約が数字に出ず、予実管理がぶれる"),
-    ]
-    for i, (h, b) in enumerate(cards_txt):
-        yy = 0.80 - i * 0.14
-        S.card(fig, 0.05, yy - 0.10, 0.90, 0.12, color=BG)
-        fig.text(0.07, yy - 0.04, h, fontsize=13, fontweight="bold", color=NAVY, va="center")
-        fig.text(0.22, yy - 0.04, S.wrap(b, 52, 3), fontsize=11, color=INK, va="center")
+    fig = page("他社比較の読み取り", "TRYは何位か・一番良い会社との差")
+    rows = [["指標", "TRYの値", "順位", "最も良い会社", "その値", "差"]]
+    for key, rank, n_, (a0, v0), vt, hi in readout:
+        u = "%" if key in ("成約率", "クーリングオフ率", "商談化率") else ("万円" if key == "客単価" else "件")
+        f1 = "{:.1f}" if key in ("クローザー1人の月純契約", "アポ/稼働日") else "{:.0f}"
+        rows.append([key, f1.format(vt) + u, f"{rank}位/{n_}社", a0.replace("TRYGROUP", "TRY"), f1.format(v0) + u, (f"TRYが{f1.format(abs(v0 - vt))}{u}低い" if hi else f"TRYが{f1.format(abs(v0 - vt))}{u}高い") if rank > 1 else "トップ"])
+    tb = fig.add_axes([0.05, 0.38, 0.90, 0.42]); tb.axis("off")
+    t = tb.table(cellText=rows[1:], colLabels=rows[0], loc="upper center", cellLoc="center", colWidths=[0.28, 0.14, 0.12, 0.2, 0.14, 0.12])
+    t.auto_set_font_size(False); t.set_fontsize(11); t.scale(1, 2.2)
+    for (r_, c_), cell in t.get_celld().items():
+        cell.set_edgecolor(LINE)
+        if r_ == 0:
+            cell.set_facecolor(NAVY); cell.get_text().set_color("white")
+    lows = sorted(readout, key=lambda x: (x[1] - 1) / max(x[2] - 1, 1), reverse=True)
+    txt = [f"・TRYが相対的に弱い指標：" + "、".join(f"{k}（{r}位/{n_}社）" for k, r, n_, *_ in lows[:3])]
+    txt += [f"・TRYが相対的に強い指標：" + "、".join(f"{k}（{r}位/{n_}社）" for k, r, n_, *_ in lows[::-1][:2])]
+    txt += ["・会社別の水準は前ページ。ピタサチの商談化率は日報アポ数が少なく過大に出るため除外。人数・商談数が違うため、件数の少ない会社は参考値"]
+    for i, tx in enumerate(txt):
+        fig.text(0.05, 0.30 - i * 0.07, S.wrap(tx, 70, 2), fontsize=12, color=INK, va="top")
     S.save(pdf, fig)
-
     # ---------- 8 シミュレーション ----------
     fig = page("シミュレーション：1つ変えると純契約は何件増えるか", f"基準：月平均 純契約{base_net:.1f}件")
     gross_m = tot_try["gross"] / 3
