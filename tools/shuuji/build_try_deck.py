@@ -109,6 +109,9 @@ def bullets(fig, x, y, lines, size=13, gap=0.052, color=INK, width=0):
         yy -= gap * (t.count("\n") * 0.62 + 1)
 
 
+CTX = {}
+
+
 def build(out):
     deals, perf, budget, cards = load()
     S.SOURCE = "出典：Notion 商談案件一覧・実績DB・予算と達成率／スキル評価カード（12/18）。数字は2026-12-26時点のLINE報告を反映"
@@ -707,6 +710,8 @@ def build(out):
     foot(fig, "質係数0.7・成約率25%・稼働20日は今川さん指定／想定。商談化率は直近の実績から算出（福本豊樹さんは観測数が少ない）")
     S.save(pdf, fig)
 
+    global CTX
+    CTX = dict(locals())
     pdf.close()
     print("出力:", out, "ページ数:", n[0])
 
