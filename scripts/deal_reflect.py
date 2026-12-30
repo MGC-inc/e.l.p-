@@ -130,7 +130,7 @@ def agency_of(name: str) -> str:
             if n and a:
                 m[n] = a
         _cache["ag"] = m
-    return _cache["ag"].get(name, "")
+    return _cache["ag"].get(name) or {"山下": "自社E.L.P"}.get(name, "")
 
 
 def open_rows() -> list[dict]:

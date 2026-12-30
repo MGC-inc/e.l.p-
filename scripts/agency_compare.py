@@ -35,7 +35,7 @@ RES = ("契約", "保留", "失注", "クーリングオフ", "審査落ち")
 CANCEL = ("クーリングオフ", "審査落ち")
 ALIAS_AGENCY = {"NoMax株式会社": "NoMax", "株式会社meilo": "meilo", "株式会社未来VISION": "未来VISION", "未来VISION株式会社": "未来VISION",
                 "チーム虎春": "チーム虎春", "虎春": "チーム虎春", "E.L.P": "自社E.L.P", "個人（業務委託）": "個人（業務委託）"}
-ALIAS_MEMBER = {"鈴木": "ピタサチ", "下川": "wanny", "岩本": "TRYGROUP", "中井": "TRYGROUP", "松田": "TRYGROUP"}   # 予算DBに行がない人
+ALIAS_MEMBER = {"鈴木": "ピタサチ", "下川": "wanny", "岩本": "TRYGROUP", "中井": "TRYGROUP", "松田": "TRYGROUP", "山下": "自社E.L.P"}   # 予算DBに行がない人
 EVENT_APPOINTER = "催事"
 
 

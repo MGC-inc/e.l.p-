@@ -27,7 +27,7 @@ BUDGET_DB = "b1809b1a-e82d-4032-ac86-a32d165d475d"
 AGENCY_ORDER = ["ピタサチ", "wanny", "ネクアス", "TRYGROUP", "未来VISION", "VIZZ", "REVRA Group", "チーム虎春", "NoMax", "meilo", "WANTT", "自社E.L.P"]
 DEAL_DB = "8958bbaf-2c24-4e94-97b2-4c801e60cb37"
 ALIAS = {"株式会社未来VISION": "未来VISION", "未来VISION株式会社": "未来VISION", "NoMax株式会社": "NoMax", "株式会社meilo": "meilo", "自社E.L.P": "自社E.L.P"}
-EXTRA_AGENCY = {"瓜生": "WANTT", "大島": "WANTT", "河野": "WANTT", "山川": "TRYGROUP", "下高": "NoMax", "小川": "ネクアス"}
+EXTRA_AGENCY = {"山下": "自社E.L.P", "瓜生": "WANTT", "大島": "WANTT", "河野": "WANTT", "山川": "TRYGROUP", "下高": "NoMax", "小川": "ネクアス"}
 APO_UNIT = 7.5   # 1アポ＝7.5万円（朝のカードと同じ）
 NUMS = ["訪問数", "在宅数", "対面数", "対象数", "対話数", "アポ数", "契約", "契約金額（万円）", "キャンセル金額（万円）", "失注", "保留", "AC数", "クーリン", "審査落",
         "契約（アポ）", "失注（アポ）", "保留（アポ）", "片面数", "ケツアリ数", "片面数（アポ）", "ケツアリ数（アポ）"]
