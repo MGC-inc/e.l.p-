@@ -163,7 +163,14 @@ def message(stage: str, name: str, role: str, label: str, d: dict | None = None)
             f"{how}")
 
 
+BREAK = (datetime.date(2026, 12, 28), datetime.date(2027, 1, 5))   # 年末年始の休み。本人への催促は送らない（2026-12-30 今川さん指示:「1/5まで全員稼働休みなので配信停止」）
+
+
 def main() -> None:
+    today_jst = (datetime.datetime.utcnow() + datetime.timedelta(hours=9)).date()
+    if stage in ("1", "2", "guide") and BREAK[0] <= today_jst <= BREAK[1]:
+        print(f"{today_jst} は年末年始の休み（〜1/5）なので、催促は送りません。")
+        return
     load_env()
     rows = sb("GET", "closer_line_users?select=closer_name,role,line_user_id,pdca_pending_week"
                      "&pdca_pending_week=not.is.null&closer_name=not.is.null&order=closer_name") or []
