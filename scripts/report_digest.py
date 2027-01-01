@@ -194,8 +194,8 @@ def post_apply(today: dt.date) -> None:
         subprocess.run([py, os.path.join(HERE, "apo_hour_heatmap.py"), "--sync"], check=False, timeout=600)
     except Exception as e:  # noqa: BLE001
         print(f"アポ時刻のログ追記に失敗: {e}")
-    try:   # 契約・工事まわり（商談DB×施工案件一覧）の点検。前回と変わったときだけ今川さんへ
-        subprocess.run([py, os.path.join(HERE, "construction_audit.py"), "--push"], check=False, timeout=600)
+    try:   # 契約・工事まわりの点検（商談DB×施工案件一覧＋施工グループのLINE×施工案件一覧）。前回と変わったときだけ今川さんへ（2027-01-01 今川さん指示）
+        subprocess.run([py, os.path.join(HERE, "construction_line_audit.py"), "--push"], check=False, timeout=900)
     except Exception as e:  # noqa: BLE001
         print(f"契約・工事の点検に失敗: {e}")
 
