@@ -56,6 +56,7 @@
 | TRYGROUP予実管理資料（過去実績・スキル・シミュレーション・1〜4月プラン・予算の全社比。打合せ用PDF） | [tools/shuuji/build_try_deck.py](./tools/shuuji/build_try_deck.py) |
 | 上記TRY資料の編集できるPPTX版（グラフ・表・文字がPowerPointで編集可能） | [tools/shuuji/build_try_pptx.py](./tools/shuuji/build_try_pptx.py) |
 | 契約・工事まわりの食い違い点検（商談DB×施工案件一覧。毎晩の処理に組み込み済み。前回と変わったときだけ今川さんへ） | [scripts/construction_audit.py](./scripts/construction_audit.py) |
+| 施工グループ（G.L・AZ）のLINEとNotion施工案件一覧のズレを毎日点検し、今川さんへ報告（夜の処理から自動実行） | [scripts/construction_line_audit.py](./scripts/construction_line_audit.py) |
 | 経理（臼井さん）への連絡：平日朝の完工連絡・クーリングオフ/審査落ち連絡・工事予定案件一覧／経理専用メニュー | [scripts/accounting_notify.py](./scripts/accounting_notify.py)・[scripts/accounting_richmenu.py](./scripts/accounting_richmenu.py) |
 | 新しいリッチメニュー（アポ登録／アポ案件編集／商談案件編集）を今川さんだけで試したい・元に戻したい | [scripts/new_menu_test.py](./scripts/new_menu_test.py)（元に戻すのは scripts/admin_richmenu.py） |
 | 文面（テキストファイル）を営業メンバー全員にLINEで一斉配信したい（年末の「休み中のひとこと」・元日の挨拶＋新年の抱負ボタン。`--to-admin`でテスト） | [scripts/broadcast_text.py](./scripts/broadcast_text.py)・[tools/shuuji/holiday/](./tools/shuuji/holiday/) |
